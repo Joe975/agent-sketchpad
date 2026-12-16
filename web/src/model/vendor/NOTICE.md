@@ -1,7 +1,7 @@
-Three.js r160, STLLoader and OrbitControls are reused from the electronics part viewer.
+Three.js r160, STLLoader and OrbitControls are bundled here unchanged except for import paths.
 Three.js is copyright 2010–2023 Three.js Authors, MIT licensed.
 The module import paths in STLLoader and OrbitControls point at the bundled Three.js file.
-The tap and pin-picking helpers alongside this folder also come from the electronics viewer.
+The tap and pin-picking helpers alongside this folder are original to this project.
 
 MIT License
 

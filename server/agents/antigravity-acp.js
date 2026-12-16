@@ -2,12 +2,14 @@ import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import { killTree } from './proc.js';
 import { summarizeTool } from './summarize.js';
+import { resolveCommand } from './resolve-command.js';
 
 const CANCELLED = { outcome: 'cancelled' };
 const CLOSE_TIMEOUT_MS = 2000;
 
 export function startAntigravityAcp({ command, prompt, systemContext, cwd, addDirs = [], resumeId, mode, model, effort, onEvent, requestApproval }) {
-  const child = spawn(command, ['acp'], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const run = resolveCommand(command);
+  const child = spawn(run.file, [...run.args, 'acp'], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map();
   const pendingPermissions = new Set();
   const tools = new Map();

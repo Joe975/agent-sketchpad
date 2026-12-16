@@ -137,10 +137,6 @@ export function createServer({
       res.setHeader('Set-Cookie', auth.cookieHeader());
       res.redirect('/');
     });
-    app.post('/api/pin', (req, res) => {
-      if (!isLoopback(req)) return res.status(403).json({ error: 'Only from this PC' });
-      res.json({ pin: auth.newPin() });
-    });
   }
 
   // Called by the approval MCP server a Claude run spawned. Held open until the tablet answers.

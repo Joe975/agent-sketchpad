@@ -12,13 +12,13 @@ Run these in PowerShell from the repo folder and note the results:
 [Environment]::OSVersion.VersionString   # Windows 10 or 11
 node --version                           # v22 or later
 git --version                            # Git for Windows (it also provides OpenSSL for certificate mode)
-corepack --version
+corepack --version                       # missing on Node 25 and later: npm install -g corepack
 claude --version                         # Claude Code, if installed
 codex --version                          # Codex, if installed
 agy --version                            # Antigravity CLI, if installed
 ```
 
-If Node is older than 22 or missing, stop and ask the person to install the current LTS from nodejs.org. Sketchpad needs at least one agent CLI. If none is installed, tell the person which ones Sketchpad supports and stop.
+If Node is older than 22 or missing, stop and ask the person to install the current LTS from nodejs.org. If `corepack` is missing (Node 25 and later don't include it), run `npm install -g corepack`. Sketchpad needs at least one agent CLI. If none is installed, tell the person which ones Sketchpad supports and stop.
 
 ## 2. Ask about subscriptions and preferences
 
@@ -53,12 +53,13 @@ Create `sketchpad.config.json` in the repo root. Start from `sketchpad.config.ex
 ```
 
 - Turn off agents they don't use. Claude and Codex are on by default; Antigravity is off.
-- If a CLI isn't on PATH for a background process, set `agents.<id>.command` to its full path (`(Get-Command claude).Source`).
+- If a CLI isn't on PATH for a background process, set `agents.<id>.command` to its full path from `where.exe claude`. Use the `.exe` or `.cmd` it lists, never a `.ps1`.
 - Check every folder in `projectRoots` and `extraProjects` exists.
 
 ## 4. Install, build and test
 
 ```powershell
+$env:COREPACK_ENABLE_DOWNLOAD_PROMPT = "0"   # otherwise corepack stops to ask before fetching pnpm
 corepack pnpm install
 npm run build
 npm test
@@ -67,7 +68,7 @@ npm test
 `npm test` must pass before you go on. For the browser tests, Playwright needs Chromium once:
 
 ```powershell
-npx playwright install chromium
+corepack pnpm exec playwright install chromium
 npm run test:e2e
 ```
 

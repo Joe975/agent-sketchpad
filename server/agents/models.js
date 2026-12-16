@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { resolveCommand } from './resolve-command.js';
 
 // Claude Code model aliases always point at the latest model of each family.
 export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -24,7 +25,8 @@ export function parseCodexModels(json) {
 
 export function loadCodexModels(command = 'codex') {
   return new Promise((resolve) => {
-    execFile(command, ['debug', 'models'], { windowsHide: true, timeout: 30_000, maxBuffer: 20 * 1024 * 1024 }, (err, stdout) => {
+    const run = resolveCommand(command);
+    execFile(run.file, [...run.args, 'debug', 'models'], { windowsHide: true, timeout: 30_000, maxBuffer: 20 * 1024 * 1024 }, (err, stdout) => {
       if (err) return resolve([]);
       try {
         resolve(parseCodexModels(stdout));

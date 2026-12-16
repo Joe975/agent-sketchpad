@@ -1,5 +1,6 @@
 import { spawn, execFile } from 'node:child_process';
 import readline from 'node:readline';
+import { resolveCommand } from './resolve-command.js';
 
 /** Kill a process and its children. Windows needs taskkill /T for the tree. */
 export function killTree(child) {
@@ -17,7 +18,8 @@ export function killTree(child) {
  * Returns { cancel(), done: Promise<{ code, stderr, cancelled }> }.
  */
 export function spawnJsonl({ command, args, cwd, env, stdinText, parse, onEvent, graceMs = 2000, hangMs = 60_000 }) {
-  const child = spawn(command, args, {
+  const run = resolveCommand(command);
+  const child = spawn(run.file, [...run.args, ...args], {
     cwd,
     env: { ...process.env, ...env },
     stdio: ['pipe', 'pipe', 'pipe'],

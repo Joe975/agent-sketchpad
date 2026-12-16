@@ -64,6 +64,9 @@ function openWs() {
 test('API needs pairing; PIN sets a cookie that works', async () => {
   assert.equal((await fetch(base + '/api/sessions')).status, 401);
   assert.equal((await fetch(base + '/api/pair', { method: 'POST', headers, body: '{"pin":"000000x"}' })).status, 401);
+  // No route hands out PINs over HTTP, even to loopback (a DNS-rebinding page would look local).
+  const minted = await fetch(base + '/api/pin', { method: 'POST' });
+  assert.ok(!(await minted.text()).includes('"pin"'), 'PINs are only issued by npm run pin');
   const pin = ctx.auth.newPin();
   const res = await fetch(base + '/api/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin }) });
   assert.equal(res.status, 200);
