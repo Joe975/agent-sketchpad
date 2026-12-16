@@ -1,5 +1,5 @@
 {
-  "name": "sketchpad",
+  "name": "agent-sketchpad",
   "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@11.25.0",

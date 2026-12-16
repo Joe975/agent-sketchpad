@@ -1,4 +1,4 @@
-# Sketchpad
+# Agent Sketchpad
 
 Sketch on a tablet, send the drawing to a coding agent on your PC, and watch it work. Sketchpad runs Claude Code, Codex or the Antigravity CLI headless in one of your git repos. It streams each step back to the tablet and asks you there before a risky tool call runs. It also has a 3D viewer for leaving pinned notes on STL parts, and a Projects view for browsing repos and starting updates without drawing anything.
 
