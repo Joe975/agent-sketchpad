@@ -1,0 +1,6 @@
+packages:
+  - web
+# playwright 1.65.1 is newer than pnpm's minimum release age policy.
+minimumReleaseAgeExclude:
+  - playwright-core@1.65.1
+  - playwright@1.65.1

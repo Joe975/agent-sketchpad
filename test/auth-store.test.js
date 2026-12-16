@@ -1,0 +1,181 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Auth, parseCookies, COOKIE, isLocalBrowser } from '../server/auth.js';
+import { Store } from '../server/store.js';
+import { Approvals, ruleScope, describeScope } from '../server/approvals.js';
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sp-test-'));
+
+test('same-PC browsers pair through loopback, hostname and the PC LAN address', () => {
+  const request = (remoteAddress, localAddress, host, extra = {}) => ({
+    socket: { remoteAddress, localAddress }, headers: { host, ...extra },
+  });
+  for (const host of ['localhost:8830', '127.0.0.1:8830', `${os.hostname()}:8830`]) {
+    assert.ok(isLocalBrowser(request('127.0.0.1', '127.0.0.1', host)));
+  }
+  assert.ok(isLocalBrowser(request('::1', '::1', '[::1]:8830')));
+  assert.ok(isLocalBrowser(request('::ffff:127.0.0.1', '::ffff:127.0.0.1', 'localhost:8830')));
+  assert.ok(isLocalBrowser(request('::ffff:192.168.1.50', '::ffff:192.168.1.50', '192.168.1.50:8830', {
+    origin: 'http://192.168.1.50:8830', 'sec-fetch-site': 'same-origin',
+  })));
+  assert.ok(!isLocalBrowser(request('192.168.1.51', '192.168.1.50', '192.168.1.50:8830')));
+  assert.ok(!isLocalBrowser(request('192.168.1.51', '192.168.1.50', 'localhost:8830', { 'x-forwarded-for': '127.0.0.1' })));
+  assert.ok(!isLocalBrowser(request('127.0.0.1', '127.0.0.1', 'foreign.example:8830')));
+  assert.ok(!isLocalBrowser(request('127.0.0.1', '127.0.0.1', 'localhost:8830', { origin: 'http://elsewhere.example' })));
+  assert.ok(!isLocalBrowser(request('127.0.0.1', '127.0.0.1', 'localhost:8830', { 'sec-fetch-site': 'cross-site' })));
+});
+
+test('PIN pairs once, expires, and locks after 5 misses', () => {
+  let now = 1_000_000;
+  const dir = tmp();
+  const auth = new Auth(dir, { now: () => now });
+  assert.equal(new Auth(dir).token, auth.token, 'token persists');
+
+  const pin = auth.newPin();
+  assert.equal(auth.tryPin('nope'), null);
+  assert.equal(auth.tryPin(pin), auth.token);
+  assert.equal(auth.tryPin(pin), null, 'PIN is single use');
+
+  const pin2 = auth.newPin();
+  now += 11 * 60 * 1000;
+  assert.equal(auth.tryPin(pin2), null, 'expired');
+
+  const pin3 = auth.newPin();
+  for (let i = 0; i < 5; i++) auth.tryPin('000000' === pin3 ? '111111' : '000000');
+  assert.equal(auth.tryPin(pin3), null, 'locked after 5 misses');
+});
+
+test('requests authenticate by cookie or bearer token', () => {
+  const auth = new Auth(tmp());
+  assert.ok(auth.checkRequest({ headers: { cookie: `a=1; ${COOKIE}=${auth.token}` } }));
+  assert.ok(auth.checkRequest({ headers: { authorization: `Bearer ${auth.token}` } }));
+  assert.ok(!auth.checkRequest({ headers: { cookie: `${COOKIE}=wrong` } }));
+  assert.ok(!auth.checkRequest({ headers: {} }));
+  assert.deepEqual(parseCookies('a=1; b=x%20y'), { a: '1', b: 'x y' });
+});
+
+test('store keeps sessions, rejects path tricks, collects outbox images', () => {
+  const store = new Store(tmp());
+  const s = store.createSession({ projectId: 'scratch', agent: 'echo' });
+  assert.equal(store.getSession(s.id).agent, 'echo');
+  assert.equal(store.getSession('../etc'), null);
+  assert.equal(store.filePath(s.id, '../session.json'), null);
+  assert.throws(() => store.sessionDir('..'));
+
+  const out = store.outboxDir(s.id, 'turn-1');
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, 'my shot.png'), 'x');
+  fs.writeFileSync(path.join(out, 'notes.txt'), 'x');
+  const got = store.collectOutbox(s.id, 'turn-1');
+  assert.equal(got.length, 1);
+  assert.match(got[0], /^my_shot-.*\.png$/);
+  assert.ok(fs.existsSync(store.filePath(s.id, got[0])));
+});
+
+test('an atomic session save retries a temporarily locked destination', (t) => {
+  const store = new Store(tmp());
+  const session = store.createSession({ title: 'Before', projectId: 'scratch', agent: 'echo' });
+  const rename = fs.renameSync;
+  let attempts = 0;
+  t.mock.method(fs, 'renameSync', (source, destination) => {
+    attempts++;
+    if (attempts < 3) {
+      assert.equal(store.getSession(session.id).title, 'Before');
+      throw Object.assign(new Error('destination locked'), { code: 'EPERM' });
+    }
+    return rename(source, destination);
+  });
+  session.title = 'After';
+  store.saveSession(session);
+  assert.equal(attempts, 3);
+  assert.equal(store.getSession(session.id).title, 'After');
+});
+
+test('scene save merges new files and drops unreferenced ones', () => {
+  const store = new Store(tmp());
+  const s = store.createSession({ projectId: 'scratch', agent: 'echo' });
+  store.saveScene(s.id, { elements: [{ id: 'e1', fileId: 'f1' }], files: { f1: { id: 'f1', dataURL: 'data:a' } } });
+  // Second save sends no files: f1 must survive because e1 still uses it.
+  store.saveScene(s.id, { elements: [{ id: 'e1', fileId: 'f1' }, { id: 'e2', fileId: 'f2' }], files: { f2: { id: 'f2' } } });
+  assert.deepEqual(Object.keys(store.getScene(s.id).files).sort(), ['f1', 'f2']);
+  const r = store.saveScene(s.id, { elements: [{ id: 'e2', fileId: 'f2' }, { id: 'e1', fileId: 'f1', isDeleted: true }] });
+  assert.deepEqual(r.fileIds, ['f2']);
+});
+
+test('approvals resolve, time out, and deny when the run ends', async () => {
+  const a = new Approvals({ timeoutMs: 50 });
+  const secret = a.registerRun({ sessionId: 's', turnId: 't', agent: 'claude' });
+  await assert.rejects(a.request({ secret: 'bad', toolName: 'Bash', input: {} }), /unknown run/);
+
+  let seen;
+  a.once('request', (r) => (seen = r));
+  const p = a.request({ secret, toolName: 'Bash', input: { command: 'npm test' } });
+  assert.equal(seen.detail, 'npm test');
+  a.resolve(seen.id, true);
+  assert.deepEqual(await p, { allow: true, message: 'Approved on tablet' });
+
+  assert.equal((await a.request({ secret, toolName: 'Bash', input: {} })).allow, false, 'timeout denies');
+
+  const p2 = a.request({ secret, toolName: 'Bash', input: {} });
+  a.unregisterRun(secret);
+  assert.deepEqual(await p2, { allow: false, message: 'Run ended' });
+  assert.equal(a.pending().length, 0);
+});
+
+test('always allow saves a per-project rule, skips later prompts and survives a restart', async () => {
+  const rulesFile = path.join(tmp(), 'approval-rules.json');
+  const a = new Approvals({ rulesFile });
+  const secret = a.registerRun({ sessionId: 's', turnId: 't', agent: 'antigravity', projectId: 'p1' });
+  let seen = [];
+  a.on('request', (r) => seen.push(r));
+
+  const first = a.request({ secret, toolName: 'run_command', input: { CommandLine: 'npm test' } });
+  const waiting = a.request({ secret, toolName: 'run_command', input: { CommandLine: 'npm test' } });
+  assert.equal(seen[0].always, 'this exact command');
+  a.resolve(seen[0].id, true, undefined, { always: true });
+  assert.equal((await first).allow, true);
+  assert.deepEqual(await waiting, { allow: true, message: 'Allowed by a saved rule' }, 'matching pending request is released');
+
+  seen = [];
+  assert.equal((await a.request({ secret, toolName: 'run_command', input: { CommandLine: ' npm test ' } })).allow, true);
+  assert.equal(seen.length, 0, 'saved rule answers without asking');
+
+  // A different command, another project or another agent still asks.
+  const other = [
+    [secret, { CommandLine: 'npm test -- --watch' }],
+    [a.registerRun({ sessionId: 's', turnId: 't', agent: 'antigravity', projectId: 'p2' }), { CommandLine: 'npm test' }],
+    [a.registerRun({ sessionId: 's', turnId: 't', agent: 'claude', projectId: 'p1' }), { CommandLine: 'npm test' }],
+  ];
+  for (const [s, input] of other) {
+    const p = a.request({ secret: s, toolName: 'run_command', input });
+    assert.equal(seen.length, 1);
+    a.resolve(seen.pop().id, false);
+    assert.equal((await p).allow, false);
+  }
+
+  // Allow once and deny-with-always don't save anything.
+  const once = a.request({ secret, toolName: 'write_file', input: { TargetFile: 'C:/x.txt' } });
+  a.resolve(seen.pop().id, true);
+  await once;
+  const denied = a.request({ secret, toolName: 'write_file', input: { TargetFile: 'C:/x.txt' } });
+  a.resolve(seen.pop().id, false, undefined, { always: true });
+  await denied;
+
+  const reloaded = new Approvals({ rulesFile });
+  const rules = reloaded.listRules();
+  assert.equal(rules.length, 1);
+  assert.deepEqual({ ...rules[0], id: 0, createdAt: 0 }, { id: 0, createdAt: 0, projectId: 'p1', agent: 'antigravity',
+    toolName: 'run_command', kind: 'command', target: 'npm test', description: 'this exact command' });
+  assert.equal(reloaded.removeRule(rules[0].id), true);
+  assert.equal(new Approvals({ rulesFile }).listRules().length, 0);
+});
+
+test('rule scope uses the command, then the file or address, then the whole tool', () => {
+  assert.deepEqual(ruleScope('Bash', { command: 'ls', description: 'x' }), { toolName: 'Bash', kind: 'command', target: 'ls' });
+  assert.deepEqual(ruleScope('edit_file', { TargetFile: 'C:/a.js' }), { toolName: 'edit_file', kind: 'target', target: 'C:/a.js' });
+  assert.equal(describeScope(ruleScope('browser', {})), 'every browser request');
+  assert.equal(describeScope(ruleScope('browser', undefined)), 'every browser request');
+});

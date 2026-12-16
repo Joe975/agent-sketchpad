@@ -1,0 +1,123 @@
+# Setting up Sketchpad
+
+This guide is written for a coding agent (Claude Code, Codex or similar) setting Sketchpad up for the person in front of it. A person can follow it too.
+
+**Agent: work through the steps in order.** Ask the person when a step says to. Don't guess their answers. Run commands yourself and report what you find. Never commit `sketchpad.config.json` or anything in `data/`. Ask before changing system settings (firewall rules, scheduled tasks).
+
+## 1. Check the machine
+
+Run these in PowerShell from the repo folder and note the results:
+
+```powershell
+[Environment]::OSVersion.VersionString   # Windows 10 or 11
+node --version                           # v22 or later
+git --version                            # Git for Windows (it also provides OpenSSL for certificate mode)
+corepack --version
+claude --version                         # Claude Code, if installed
+codex --version                          # Codex, if installed
+agy --version                            # Antigravity CLI, if installed
+```
+
+If Node is older than 22 or missing, stop and ask the person to install the current LTS from nodejs.org. Sketchpad needs at least one agent CLI. If none is installed, tell the person which ones Sketchpad supports and stop.
+
+## 2. Ask about subscriptions and preferences
+
+Ask these together, in one message:
+
+1. **Name.** What should prompts call them? It appears as "Sam sent this from their tablet". They can leave it blank for "The user".
+2. **Agents.** Which installed CLIs should Sketchpad offer? Each CLI uses its own sign-in and subscription (Claude Pro or Max for Claude Code, a ChatGPT plan for Codex, a Google account for Antigravity). Sketchpad never handles API keys.
+3. **Project folders.** Which folders hold their git repos? Every git repo directly inside a listed folder becomes a project. Any other single folders to add?
+4. **Tablet.** Will they use plain HTTP with a PIN (quick), or certificate mode (needed for the Projects view, takes about ten minutes)?
+5. **Optional extras.** Do they want Sketchpad to start at logon? Do they have a subscription usage collector to show in the header (see `docs/INTEGRATIONS.md`)?
+
+Check that each chosen CLI is signed in to the subscription they expect:
+
+- **Claude Code.** If `ANTHROPIC_API_KEY` is set in the environment, Claude Code bills that API key instead of the subscription. Tell them if it is set. Don't unset it without asking.
+- **Codex.** `codex login status` shows the sign-in.
+- **Antigravity.** Running `agy` once interactively signs in.
+
+## 3. Write the config
+
+Create `sketchpad.config.json` in the repo root. Start from `sketchpad.config.example.json` and keep only what differs from the defaults in `server/config.js`. Use forward slashes in paths. For example:
+
+```json
+{
+  "userName": "Sam",
+  "projectRoots": ["C:/Users/sam/source/repos"],
+  "agents": {
+    "claude": { "enabled": true },
+    "codex": { "enabled": false },
+    "antigravity": { "enabled": true }
+  }
+}
+```
+
+- Turn off agents they don't use. Claude and Codex are on by default; Antigravity is off.
+- If a CLI isn't on PATH for a background process, set `agents.<id>.command` to its full path (`(Get-Command claude).Source`).
+- Check every folder in `projectRoots` and `extraProjects` exists.
+
+## 4. Install, build and test
+
+```powershell
+corepack pnpm install
+npm run build
+npm test
+```
+
+`npm test` must pass before you go on. For the browser tests, Playwright needs Chromium once:
+
+```powershell
+npx playwright install chromium
+npm run test:e2e
+```
+
+If a test fails, report the failing test name and output to the person. Don't change tests to make them pass.
+
+## 5. Let the tablet reach the PC
+
+The tablet connects over the local network on port 8830, or whatever `port` you set. Windows Firewall usually blocks this. Ask the person before adding a rule. The command needs an elevated PowerShell:
+
+```powershell
+New-NetFirewallRule -DisplayName "Sketchpad" -Direction Inbound -Protocol TCP -LocalPort 8830 -Profile Private -Action Allow
+```
+
+Their Wi-Fi network must be set to **Private** in Windows for that rule to apply.
+
+## 6. Start and pair
+
+```powershell
+npm start
+```
+
+The server prints its LAN addresses and a PIN. Give the person the address that starts with their home network prefix (often `192.168.`) and the PIN. On the tablet they open the address in Chrome and enter the PIN.
+
+For certificate mode, follow `docs/TABLET_ENROLLMENT.md` now instead.
+
+## 7. Check it works
+
+1. In Chrome on the PC, open `http://localhost:8830`. It pairs automatically.
+2. Ask the person to draw something on the tablet, pick the `scratch` project and an agent, and tap Send. They should see the agent's steps stream in, then a reply.
+3. Optionally run a scripted live check. It uses a little quota, so ask first: `node e2e/live-agent.mjs claude haiku` or `node e2e/live-agent.mjs codex`.
+
+## 8. Optional: start at logon
+
+Ask first. `scripts/keep-running.ps1` restarts the server whenever nothing is listening on its port. To run it at logon:
+
+```powershell
+$repo = (Get-Location).Path
+$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$repo\scripts\keep-running.ps1`""
+Register-ScheduledTask -TaskName "Sketchpad" -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME)
+```
+
+Server output goes to `data/server.log` and `data/server.err.log`.
+
+## 9. Finish
+
+Tell the person:
+
+- the address to bookmark on the tablet,
+- which agents are enabled,
+- which project folders are listed,
+- anything you skipped or that failed.
+
+Remind them that a paired tablet can make agents work in any listed repo. Keep the server on a trusted network.

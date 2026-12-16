@@ -1,0 +1,127 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import https from 'node:https';
+import { checkServerIdentity } from 'node:tls';
+import { once } from 'node:events';
+import WebSocket from 'ws';
+import { tabletFixture } from './helpers/tablet-fixture.js';
+
+test('only the pinned tablet can view projects and submit updates over HTTPS and WSS', async (t) => {
+  const ctx = await tabletFixture(t, {
+    hardwareStatus: async () => ({ latest: { cpu: 12, ram: 64, gpu: 0 }, history: [], available: true, fresh: true }),
+    subscriptionUsage: async () => [{ id: 'claude', windows: [] }],
+  });
+  const ca = fs.readFileSync(ctx.file('ca.pem'));
+  const identity = (name) => ({
+    cert: fs.readFileSync(ctx.file(`${name}.pem`)),
+    key: fs.readFileSync(ctx.file(`${name}.key`)),
+  });
+  const tablet = identity('tablet');
+  const other = identity('other');
+  const request = (route, { credentials = tablet, method = 'GET', headers = {}, body } = {}) =>
+    new Promise((resolve, reject) => {
+      const checkHost = (_hostname, cert) => checkServerIdentity('127.0.0.1', cert);
+      const req = https.request(ctx.origin + route, { ca, ...credentials, method, headers, agent: false, checkServerIdentity: checkHost }, (res) => {
+        let text = '';
+        res.setEncoding('utf8').on('data', (chunk) => { text += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+        res.on('error', reject);
+      });
+      req.on('error', reject).end(body);
+    });
+  const copied = { cookie: 'sp_auth=copied', authorization: 'Bearer copied', 'x-client-cert': 'forged' };
+  await assert.rejects(request('/api/config', { credentials: null, headers: copied }));
+  assert.equal((await request('/api/config', { credentials: other, headers: copied })).status, 403);
+  assert.equal((await request('/api/config', { headers: { host: 'wrong.test' } })).status, 403);
+  assert.equal((await request('/api/hardware', { credentials: other, headers: copied })).status, 403);
+  assert.deepEqual(JSON.parse((await request('/api/hardware')).text).latest, { cpu: 12, ram: 64, gpu: 0 });
+  assert.equal((await request('/api/subscription-usage', { credentials: other, headers: copied })).status, 403);
+  const quotas = await request('/api/subscription-usage');
+  assert.equal(quotas.headers['cache-control'], 'no-store');
+  assert.deepEqual(JSON.parse(quotas.text), [{ id: 'claude', windows: [] }]);
+  const config = await request('/api/config');
+  assert.equal(JSON.parse(config.text).projectControl, true);
+  assert.equal(config.headers['cache-control'], 'no-store');
+  assert.equal((await request('/api/pair', { method: 'POST', headers: { origin: ctx.origin } })).status, 404);
+  assert.equal((await request('/internal/approval', { method: 'POST', headers: { origin: ctx.origin } })).status, 404);
+  const internal = `http://127.0.0.1:${ctx.approvalServer.address().port}`;
+  assert.equal((await fetch(`${internal}/api/config`)).status, 404);
+
+  fs.mkdirSync(path.join(ctx.project, 'PROGRESS.md'));
+  fs.writeFileSync(path.join(ctx.project, 'README.md'), 'a'.repeat(130 * 1024));
+  const result = await request('/api/projects/demo');
+  assert.equal(result.status, 200);
+  const { documents, commits } = JSON.parse(result.text);
+  assert.deepEqual(documents.map((doc) => doc.name), ['STATUS.md', 'TODO.md', 'README.md']);
+  assert.match(documents[0].text, /Bench test passed/);
+  assert.equal(documents[2].text.length, 128 * 1024);
+  assert.equal(documents[2].truncated, true);
+  assert.equal(commits[0].subject, 'Record the bench test');
+  assert.equal((await request('/api/projects/scratch')).status, 404);
+  assert.equal((await request('/api/projects/unknown')).status, 404);
+
+  const socketUrl = ctx.origin.replace('https:', 'wss:') + '/ws';
+  for (const [credentials, origin] of [[null, ctx.origin], [other, ctx.origin], [tablet, 'https://wrong.test']]) {
+    const denied = new WebSocket(socketUrl, { ca, ...credentials, origin, headers: copied });
+    await assert.rejects(once(denied, 'open'));
+  }
+  const ws = new WebSocket(socketUrl, { ca, ...tablet, origin: ctx.origin });
+  t.after(() => ws.terminate());
+  await once(ws, 'open');
+  const update = (origin, options = {}) => request('/api/projects/demo/updates', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ agent: 'echo', text: 'Update the prototype notes', ...options }),
+  });
+  assert.equal((await update('https://wrong.test')).status, 403);
+  assert.equal((await update(ctx.origin, { agent: 'constructor' })).status, 400);
+  for (const [options, message] of [
+    [{ model: 'missing' }, 'Model "missing" is not available'],
+    [{ model: 'echo-small', effort: 'max' }, 'Effort "max" is not available for Echo small'],
+    [{ effort: [] }, 'Model and effort must be strings'],
+  ]) {
+    const invalid = await update(ctx.origin, options);
+    assert.equal(invalid.status, 400);
+    assert.equal(JSON.parse(invalid.text).error, message);
+  }
+  assert.deepEqual(ctx.store.listSessions(), []);
+  const submitted = await update(ctx.origin, { model: 'echo-small', effort: 'high' });
+  assert.equal(submitted.status, 201);
+  const { sessionId } = JSON.parse(submitted.text);
+  await ctx.runs.idle(sessionId);
+  const saved = ctx.store.getSession(sessionId);
+  assert.equal(saved.projectId, 'demo');
+  const { model, effort, text } = saved.turns.at(-1);
+  assert.deepEqual({ model, effort, text }, {
+    model: 'echo-small', effort: 'high', text: 'Echo: Update the prototype notes {echo-small high}',
+  });
+
+  // A new project chat can start with a pasted or attached image and no text.
+  const png = `data:image/png;base64,${Buffer.from('fake png').toString('base64')}`;
+  assert.equal((await update(ctx.origin, { text: '' })).status, 400);
+  const withImage = await update(ctx.origin, { text: '', attachments: [{ name: 'pasted-1.png', data: png }] });
+  assert.equal(withImage.status, 201);
+  const imageSession = JSON.parse(withImage.text).sessionId;
+  await ctx.runs.idle(imageSession);
+  const started = ctx.store.getSession(imageSession);
+  assert.equal(started.title, 'pasted-1.png');
+  assert.deepEqual(started.turns[0].files.map((file) => file.name), ['pasted-1.png']);
+
+  // Repeat: the first chat starts at once and the repeat is listed for the project until stopped.
+  const post = (route, body) => request(route, {
+    method: 'POST', headers: { origin: ctx.origin, 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const repeatBody = { agent: 'echo', text: 'Keep porting', everyMinutes: 30, until: Date.now() + 3_600_000 };
+  assert.equal((await post('/api/projects/demo/repeats', { ...repeatBody, everyMinutes: 1 })).status, 400);
+  const created = await post('/api/projects/demo/repeats', repeatBody);
+  assert.equal(created.status, 201);
+  const { repeat, sessionId: firstRun } = JSON.parse(created.text);
+  await ctx.runs.idle(firstRun);
+  const firstChat = ctx.store.getSession(firstRun);
+  assert.equal(firstChat.title, 'Keep porting (run 1)');
+  assert.deepEqual(firstChat.turns[0].repeat, { id: repeat.id, run: 1 });
+  assert.equal(JSON.parse((await request('/api/projects/demo/repeats')).text)[0].id, repeat.id);
+  assert.equal(JSON.parse((await post(`/api/repeats/${repeat.id}/stop`, {})).text).endReason, 'stopped');
+  assert.equal((await post('/api/repeats/missing/stop', {})).status, 404);
+});

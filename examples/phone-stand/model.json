@@ -1,0 +1,29 @@
+{
+  "id": "phone-stand",
+  "projectId": "scratch",
+  "title": "Phone stand",
+  "description": "Three-part example. Tap Add pin, then tap a surface to leave a note for your agent.",
+  "units": "mm",
+  "up": "Z",
+  "source": "phone-stand",
+  "parts": [
+    {
+      "id": "base",
+      "name": "Base plate",
+      "color": "#658497",
+      "file": "base.stl"
+    },
+    {
+      "id": "back",
+      "name": "Back rest",
+      "color": "#3b9189",
+      "file": "back.stl"
+    },
+    {
+      "id": "lip",
+      "name": "Front lip",
+      "color": "#df813a",
+      "file": "lip.stl"
+    }
+  ]
+}

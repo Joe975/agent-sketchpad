@@ -1,0 +1,6 @@
+node_modules/
+data/
+web/dist/
+web/public/fonts/
+sketchpad.config.json
+e2e/artifacts/

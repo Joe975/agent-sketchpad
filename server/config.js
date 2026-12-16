@@ -1,0 +1,52 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const ROOT = path.resolve(import.meta.dirname, '..');
+
+export const DEFAULTS = {
+  port: 8830,
+  host: '0.0.0.0',
+  dataDir: path.join(ROOT, 'data'),
+  tabletTls: null,
+  // How prompts refer to the person sending ("Sam sent this from the tablet"). null = "The user".
+  userName: null,
+  // Shown on the hardware widget.
+  machineName: os.hostname(),
+  // Folders whose git repos show up as projects.
+  projectRoots: [],
+  // Extra project folders: [{ "name": "...", "dir": "..." }]
+  extraProjects: [],
+  agents: {
+    // permissionMode null = use your Claude Code settings (defaultMode, autoMode rules), like any other session.
+    claude: { enabled: true, label: 'Claude Code', command: 'claude', permissionMode: null, model: null },
+    codex: { enabled: true, label: 'Codex', command: 'codex', sandbox: 'workspace-write', model: null },
+    // mode: ACP session mode (default | accept-edits | auto | plan); null keeps Antigravity's 'default', which asks for everything.
+    antigravity: { enabled: false, label: 'Antigravity CLI', command: 'agy', mode: 'auto', model: null },
+    echo: { enabled: false, label: 'Echo (test)', delayMs: 300 },
+  },
+  approvalTimeoutSec: 600,
+  // Optional hardware monitor (see docs/INTEGRATIONS.md). null = built-in CPU and RAM sampler, no GPU.
+  hardwareMonitorUrl: null,
+  // Optional subscription usage readout (see docs/INTEGRATIONS.md). Off unless snapshot is set.
+  subscriptionUsage: { snapshot: null, refreshCommand: null },
+};
+
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+export function deepMerge(base, extra) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(extra ?? {})) {
+    out[k] = isPlainObject(v) && isPlainObject(base[k]) ? deepMerge(base[k], v) : v;
+  }
+  return out;
+}
+
+/** Defaults, then sketchpad.config.json (if present), then overrides. */
+export function loadConfig({ file = path.join(ROOT, 'sketchpad.config.json'), overrides = {} } = {}) {
+  let fromFile = {};
+  if (file && fs.existsSync(file)) fromFile = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return deepMerge(deepMerge(DEFAULTS, fromFile), overrides);
+}

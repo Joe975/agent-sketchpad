@@ -1,0 +1,41 @@
+{
+  "userName": "Sam",
+  "machineName": "Desk PC",
+  "port": 8830,
+  "projectRoots": [
+    "C:/Users/sam/source/repos"
+  ],
+  "extraProjects": [
+    {
+      "name": "printer-parts",
+      "dir": "D:/CAD/printer-parts"
+    }
+  ],
+  "agents": {
+    "claude": {
+      "enabled": true,
+      "permissionMode": null,
+      "model": null
+    },
+    "codex": {
+      "enabled": true,
+      "sandbox": "workspace-write",
+      "model": null
+    },
+    "antigravity": {
+      "enabled": false,
+      "command": "agy",
+      "mode": "auto",
+      "model": null
+    },
+    "echo": {
+      "enabled": false
+    }
+  },
+  "approvalTimeoutSec": 600,
+  "hardwareMonitorUrl": null,
+  "subscriptionUsage": {
+    "snapshot": null,
+    "refreshCommand": null
+  }
+}

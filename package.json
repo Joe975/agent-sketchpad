@@ -1,0 +1,27 @@
+{
+  "name": "sketchpad",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "type": "module",
+  "description": "Sketch on a tablet and send it to Claude Code, Codex or Antigravity running on your PC",
+  "scripts": {
+    "start": "node server/index.js",
+    "pin": "node server/index.js pin",
+    "build": "corepack pnpm --filter sketchpad-web run build",
+    "test": "node --test \"test/*.test.js\"",
+    "test:e2e": "node --test \"e2e/*.test.js\"",
+    "check:private": "node scripts/check-private.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1"
+  },
+  "license": "MIT"
+}

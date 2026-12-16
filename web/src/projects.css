@@ -1,0 +1,129 @@
+.project-app-title { flex: 1; padding-inline: 6px; font-weight: 700; letter-spacing: 0.01em; }
+.project-workspace {
+  display: grid;
+  grid-template-columns: clamp(220px, 25vw, 300px) minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+}
+.project-index, .project-sheet { min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.project-index { padding: 20px 12px 20px 16px; background: var(--surface); border-right: 1px solid var(--line); }
+.project-index h1 { margin: 0 0 14px 4px; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-faint); }
+.project-index input, .project-send select, .project-update textarea { padding: 10px 12px; min-height: 46px; }
+.project-index input, .project-update textarea { width: 100%; }
+.project-list, .project-activity, .project-commits { margin: 12px 0 0; padding: 0; list-style: none; }
+.project-list { display: flex; flex-direction: column; gap: 1px; }
+.project-list button {
+  display: flex; align-items: center; text-align: left; width: 100%; min-height: 42px;
+  border: 0; border-radius: 8px; padding: 8px 12px; color: var(--text-soft);
+  background: transparent; cursor: pointer; overflow-wrap: anywhere; transition: background 0.12s, color 0.12s;
+}
+.project-list button:hover { background: var(--surface-2); color: var(--text); }
+.project-list button[aria-current] { background: var(--accent-soft); color: var(--text); font-weight: 650; box-shadow: inset 3px 0 var(--accent); }
+.project-sheet { padding: clamp(16px, 3vw, 36px); }
+.project-detail, .project-active { max-width: 980px; margin-inline: auto; }
+.project-active { padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--teal) 35%, transparent); background: var(--teal-soft); border-radius: 12px; margin-bottom: 24px; }
+.project-active h2 { margin: 0; color: var(--teal); font-size: 0.95rem; }
+.project-detail-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 18px; }
+.project-detail-heading h2 { margin: 0; font-size: clamp(1.5rem, 3vw, 2.2rem); font-weight: 750; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.project-workspace .btn { min-height: 42px; padding: 0 14px; }
+.project-docs, .project-update { padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.project-doc-tabs { display: flex; gap: 6px; overflow: auto; padding: 4px; margin: -4px -4px 14px; }
+.project-doc-tabs .btn { flex: none; min-height: 36px; font-size: 0.88rem; font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-weight: 500; }
+.project-markdown { max-height: 44vh; overflow: auto; padding: 2px 10px 4px 2px; }
+.project-markdown h1 { font-size: 1.3rem; }
+.project-markdown h2 { font-size: 1.12rem; }
+.project-markdown h1, .project-markdown h2, .project-markdown h3 { margin: 1.1em 0 0.5em; }
+.project-markdown table { border-collapse: collapse; }
+.project-markdown th, .project-markdown td { border: 1px solid var(--line); padding: 5px 9px; }
+.project-markdown th { background: var(--surface-2); }
+.project-markdown li::marker { color: var(--text-faint); }
+.project-detail-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-block: 26px; }
+.project-detail h3 { margin: 0 0 8px; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-faint); }
+.project-commits li { display: grid; gap: 3px; padding: 9px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.project-commits li:last-child { border-bottom: 0; }
+.project-workspace small, .project-empty { color: var(--text-soft); }
+.project-commits small { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-size: 0.78rem; color: var(--text-faint); }
+.project-activity button {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; width: 100%; min-height: 46px;
+  border: 0; border-bottom: 1px solid var(--line); padding: 8px 10px; background: transparent; cursor: pointer; overflow-wrap: anywhere;
+  border-radius: 6px;
+}
+.project-activity button:hover { background: var(--surface-2); }
+.project-activity small { display: block; margin-top: 3px; }
+.run-state { flex: none; color: var(--text-faint); font-size: 0.82rem; }
+.run-state.running { color: var(--teal); font-weight: 700; }
+.project-update > label { display: block; margin-bottom: 8px; color: var(--text-soft); }
+.project-update textarea { resize: vertical; min-height: 84px; line-height: 1.45; }
+.project-send { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.project-send > label { display: grid; gap: 4px; color: var(--text-soft); font-size: 0.9rem; }
+.project-send .pickers { flex: 1 1 290px; }
+.project-send button { margin-left: auto; }
+.project-send button { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); min-height: 46px; }
+.project-send button:hover:not(:disabled) { background: var(--accent-hover); }
+.project-back.btn { display: none; }
+@media (max-width: 650px) {
+  .project-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .project-workspace.has-project { grid-template-rows: minmax(0, 1fr); }
+  .project-workspace.has-project .project-index { display: none; }
+  .project-workspace:not(.has-project) .project-sheet { max-height: 28vh; }
+  .project-workspace:not(.has-project) .project-empty { display: none; }
+  .project-index { border-right: none; }
+  .project-back.btn { display: inline-flex; margin-bottom: 12px; }
+  .project-detail-columns { grid-template-columns: minmax(0, 1fr); }
+}
+.project-list button { justify-content: space-between; gap: 8px; }
+.project-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.project-dot.running { background: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
+.project-dot.unseen { background: var(--accent); }
+.project-activity li { display: flex; align-items: center; gap: 6px; }
+.project-activity li > button:first-child { flex: 1; min-width: 0; }
+.project-activity .rename-btn { flex: none; width: auto; min-height: 36px; border-bottom: 0; }
+.rename-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; padding: 4px 0; }
+.rename-form input { flex: 1 1 180px; min-height: 42px; padding: 8px 12px; }
+.context-meter { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.context-bar { display: block; width: 64px; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--line); }
+.context-bar > span { display: block; height: 100%; background: var(--teal); }
+.context-meter.warn .context-bar > span { background: #d9a018; }
+.context-meter.high .context-bar > span { background: #d9534f; }
+.context-meter small { margin: 0; min-width: 2.6em; text-align: right; }
+.project-list li { display: flex; align-items: center; gap: 2px; }
+.project-list li > button:first-child { flex: 1; min-width: 0; }
+.project-list .fav-btn { flex: none; width: 42px; justify-content: center; padding: 0; font-size: 1.15rem; color: var(--text-faint); }
+.project-list .fav-btn[aria-pressed='true'] { color: #d9a018; }
+/* Stack each task: title, then context meter and state, then Rename, so narrow columns never squeeze the title. */
+.project-activity li { flex-direction: column; align-items: stretch; gap: 2px; }
+.project-activity li > button:first-child { flex: none; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 6px; }
+.activity-title { min-width: 0; overflow-wrap: anywhere; }
+.activity-meta { display: flex; align-items: center; gap: 10px; }
+.project-activity .rename-btn { align-self: flex-start; }
+.project-activity .delete-btn { color: #b3261e; }
+.project-links { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.project-links a.btn { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 52px; padding: 6px 14px; text-decoration: none; overflow-wrap: anywhere; }
+.project-links a.btn small { font-size: 0.78rem; color: var(--text-soft); }
+.activity-actions { display: flex; gap: 6px; align-self: flex-start; }
+.project-markdown.collapsed { max-height: calc(5 * 1.55em); overflow: hidden; mask-image: linear-gradient(to bottom, #000 60%, transparent); }
+.doc-toggle { margin-top: 8px; }
+.activity-group { margin: 14px 0 0; font-size: 0.78rem; font-weight: 600; color: var(--text-soft); }
+.activity-group:first-of-type { margin-top: 4px; }
+.flag-mark { color: #d9a018; }
+.project-activity .flag-btn[aria-pressed='true'] { color: #b07d00; }
+.allowed-rules summary { cursor: pointer; padding: 4px 0; }
+.allowed-rules summary h3 { display: inline; margin: 0; }
+.allowed-rules ul { margin: 12px 0 0; padding: 0; list-style: none; }
+.allowed-rules li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.allowed-rules li:last-child { border-bottom: 0; }
+.allowed-rules li > div { display: grid; gap: 3px; min-width: 0; }
+.allowed-rules small { color: var(--text-faint); }
+.allowed-rules code { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-size: 0.85rem; overflow-wrap: anywhere; }
+.project-send input[type="datetime-local"] { padding: 10px 12px; min-height: 46px; }
+.repeat-help { margin: 10px 0 0; font-size: 0.88rem; }
+.repeat-list { margin-bottom: 20px; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.repeat-list h3 { margin: 0; }
+.repeat-list ul { margin: 10px 0 0; padding: 0; list-style: none; }
+.repeat-list li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.repeat-list li:last-child { border-bottom: 0; }
+.repeat-list li > div:first-child { display: grid; gap: 3px; min-width: 0; flex: 1 1 260px; }
+.repeat-list small { color: var(--text-faint); }
+.repeat-text { overflow-wrap: anywhere; }
+.repeat-actions { display: flex; gap: 8px; }

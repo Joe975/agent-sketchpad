@@ -1,0 +1,53 @@
+.models-workspace { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); position: relative; }
+.model-picker { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.model-picker label { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; color: var(--text-soft); font-size: .9rem; }
+.model-picker select { flex: 1; min-width: 0; min-height: 42px; padding: 0 12px; color: var(--text); font-size: 1rem; }
+.models-welcome { padding: 28px 24px; overflow: auto; max-width: 850px; width: 100%; align-self: center; }
+.models-welcome h2 { margin: 0 0 10px; font-size: 1.5rem; }
+.models-welcome p { max-width: 58ch; line-height: 1.55; color: var(--text-soft); }
+.model-example {
+  width: 100%; display: flex; flex-direction: column; align-items: start; gap: 8px; padding: 20px 22px; margin: 20px 0;
+  text-align: left; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--teal);
+  border-radius: var(--radius-lg); cursor: pointer; transition: background .15s, border-color .15s;
+}
+.model-example:hover { background: var(--surface-2); border-color: color-mix(in srgb, var(--teal) 45%, transparent); border-left-color: var(--teal); }
+.model-example strong { font-size: 1.2rem; }
+.model-example span { color: var(--text-soft); line-height: 1.45; }
+.model-example span:last-child { font-weight: 650; color: var(--teal); }
+.model-search { display: flex; flex-direction: column; gap: 8px; color: var(--text-soft); font-size: .9rem; }
+.model-search input { padding: 10px 12px; min-height: 44px; font-size: 1rem; }
+.model-file-list { list-style: none; padding: 0; margin: 12px 0; }
+.model-file-list button { display: flex; width: 100%; flex-direction: column; gap: 4px; text-align: left; padding: 12px; background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.model-file-list button:hover { background: var(--surface-2); }
+.model-file-list span { overflow-wrap: anywhere; color: var(--text-faint); font-size: .82rem; font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; }
+.model-review { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.model-hidden { display: none; }
+.model-tools { display: flex; gap: 6px; padding: 8px 12px; overflow-x: auto; flex: none; background: var(--surface); border-bottom: 1px solid var(--line); }
+.model-tools button { white-space: nowrap; flex: none; }
+.model-stage { position: relative; flex: 1; min-height: 180px; }
+.model-viewport { position: absolute; inset: 0; touch-action: none; }
+.model-viewport canvas { display: block; width: 100%; height: 100%; }
+.model-caption, .model-gesture { position: absolute; pointer-events: none; left: 14px; right: 14px; font-size: .8rem; color: var(--text-soft); }
+.model-caption { top: 12px; font-weight: 650; color: var(--text); }
+.model-gesture { bottom: 12px; }
+.model-notes { flex: none; max-height: 37%; overflow-y: auto; padding: 12px 14px; border-top: 1px solid var(--line); background: var(--surface); }
+.model-note-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.model-note-head [role=status] { font-size: .8rem; color: var(--text-faint); }
+.model-note-head > button { margin-left: auto; }
+.model-pin-tabs { display: flex; gap: 6px; margin-top: 10px; overflow-x: auto; }
+.model-pin-tabs button { flex: none; min-width: 40px; }
+.model-pin-editor p { margin: 10px 0 8px; font-size: .85rem; }
+.model-pin-editor textarea { width: 100%; min-height: 70px; padding: 10px 12px; resize: vertical; line-height: 1.45; }
+.model-pin-actions { display: flex; gap: 8px; margin-top: 8px; }
+.model-stale { color: var(--warn); padding: 8px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.model-error { position: absolute; bottom: 0; left: 0; right: 0; background: var(--bad-soft); backdrop-filter: blur(6px); border-top: 1px solid var(--bad); color: var(--bad); padding: 12px; z-index: 4; }
+.model-error button { margin-left: 8px; }
+@media (max-width: 899px) {
+  .model-picker { padding: 6px 8px; }
+  .model-notes { max-height: 40%; }
+}
+@media (max-width: 450px) {
+  .model-picker { flex-wrap: wrap; }
+  .model-picker label { width: 100%; flex-basis: 100%; }
+  .models-welcome { padding: 16px; }
+}
