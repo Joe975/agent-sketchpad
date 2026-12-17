@@ -329,27 +329,16 @@ test('approval request reaches the tablet and the answer reaches the agent', asy
   ws.close();
 });
 
-test('always allow on the tablet saves a rule that answers the next run', async () => {
-  const { ws, waitFor, messages } = await openWs();
+test('plain HTTP mode offers no Always allow, since it has no page to remove rules on', async () => {
+  const { ws, waitFor } = await openWs();
   const s = await json('/api/sessions', { method: 'POST', body: JSON.stringify({ agent: 'echo' }) });
   await api(`/api/sessions/${s.id}/turns`, { method: 'POST', body: JSON.stringify({ text: 'first [approval]' }) });
   const req = await waitFor((m) => m.type === 'approval.request' && m.approval.sessionId === s.id);
-  assert.equal(req.approval.always, 'this exact command');
+  assert.equal(req.approval.always, null);
   assert.equal((await api(`/api/approvals/${req.approval.id}`, { method: 'POST',
     body: JSON.stringify({ allow: true, always: true }) })).status, 200);
   await ctx.runs.idle(s.id);
-  const [rule] = await json(`/api/approval-rules?projectId=${encodeURIComponent(req.approval.projectId)}`);
-  assert.equal(rule.target, 'echo approved');
-
-  const asked = () => messages.filter((m) => m.type === 'approval.request').length;
-  const before = asked();
-  await api(`/api/sessions/${s.id}/turns`, { method: 'POST', body: JSON.stringify({ text: 'second [approval]' }) });
-  await ctx.runs.idle(s.id);
-  assert.match((await json(`/api/sessions/${s.id}`)).turns.at(-1).text, /^Echo \(approved\): second \[approval\]/);
-  assert.equal(asked(), before, 'no prompt the second time');
-
-  assert.equal((await api(`/api/approval-rules/${rule.id}`, { method: 'DELETE' })).status, 200);
-  assert.equal((await api(`/api/approval-rules/${rule.id}`, { method: 'DELETE' })).status, 404);
+  assert.deepEqual(await json(`/api/approval-rules?projectId=${encodeURIComponent(req.approval.projectId)}`), []);
   ws.close();
 });
 
@@ -377,7 +366,7 @@ test('Antigravity forwards approval to the tablet and resumes the same conversat
     const { approval } = await waitFor((m) => m.type === 'approval.request' && m.approval.turnId === turn.id);
     assert.equal(approval.agent, 'antigravity');
     assert.equal(approval.toolName, 'run_command');
-    assert.equal(approval.always, 'this exact command');
+    assert.equal(approval.always, null, 'no Always allow in plain HTTP mode');
     assert.equal(approval.input.CommandLine, `echo ${'a'.repeat(450)} the end`);
     assert.ok(approval.detail.includes(`echo ${'a'.repeat(450)} the end`));
     assert.equal(ctx.runs.isRunning(s.id), true);

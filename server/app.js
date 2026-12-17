@@ -19,6 +19,28 @@ import { projectView } from './project-view.js';
 import { createHardwareStatus } from './hardware-status.js';
 import { createSubscriptionUsage } from './subscription-usage.js';
 
+/** Headers for every response. connect-src names the live-update socket explicitly for older browsers. */
+export function securityHeaders(socketOrigin) {
+  return {
+    'Cache-Control': 'no-store',
+    'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ${socketOrigin}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+  };
+}
+
+/** A WebSocket upgrade from a browser must come from a page served by this server (same host and port). */
+export function sameOriginSocket(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // not a browser; the device token still applies
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 
 const INLINE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf', '.txt', '.md', '.log', '.json', '.csv']);
@@ -65,7 +87,9 @@ export function createServer({
   const store = new Store(config.dataDir);
   const models = new Models(config, store);
   const auth = tablet ? null : new Auth(config.dataDir);
-  const approvals = new Approvals({ timeoutMs: config.approvalTimeoutSec * 1000, rulesFile: path.join(config.dataDir, 'approval-rules.json') });
+  // Saved rules are listed and removed on a project's page, which only certificate mode has.
+  const approvals = new Approvals({ timeoutMs: config.approvalTimeoutSec * 1000, rulesFile: path.join(config.dataDir, 'approval-rules.json'),
+    canSaveRules: (projectId) => Boolean(tablet) && projectId !== 'scratch' });
   const server = tablet?.server ?? http.createServer();
   const approvalServer = tablet ? http.createServer() : server;
   const approvalUrl = () => `http://127.0.0.1:${approvalServer.address().port}/internal/approval`;
@@ -98,22 +122,15 @@ export function createServer({
 
   const app = express();
   app.disable('x-powered-by');
-  if (tablet) {
-    const socketOrigin = config.tabletTls.origin.replace(/^https:/, 'wss:');
-    app.use((req, res, next) => {
-      if (!tablet.allows(req, !['GET', 'HEAD'].includes(req.method))) {
-        return res.status(403).json({ error: 'Tablet certificate or request origin rejected' });
-      }
-      res.set({
-        'Cache-Control': 'no-store',
-        'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ${socketOrigin}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
-        'Cross-Origin-Resource-Policy': 'same-origin',
-        'Referrer-Policy': 'no-referrer',
-        'X-Content-Type-Options': 'nosniff',
-      });
-      next();
-    });
-  }
+  // The same headers in both modes: agent output must not make the tablet load remote content.
+  app.use((req, res, next) => {
+    if (tablet && !tablet.allows(req, !['GET', 'HEAD'].includes(req.method))) {
+      return res.status(403).json({ error: 'Tablet certificate or request origin rejected' });
+    }
+    const socketOrigin = tablet ? config.tabletTls.origin.replace(/^https:/, 'wss:') : `ws://${req.headers.host ?? 'localhost'}`;
+    res.set(securityHeaders(socketOrigin));
+    next();
+  });
   app.use(express.json({ limit: '120mb' }));
 
   // Legacy pairing routes are available only in HTTP mode.
@@ -188,6 +205,7 @@ export function createServer({
       userName: config.userName,
       machineName: config.machineName,
       subscriptionUsage: Boolean(tablet && subscriptionUsage),
+      subscriptionUsageRefresh: Boolean(tablet && subscriptionUsage?.canRefresh),
       projects: listProjects(config).map(({ id, name }) => ({ id, name })),
       modelExamples: models.examples().map(({ id, title, projectId, description }) => ({ id, title, projectId, description })),
     });
@@ -198,6 +216,7 @@ export function createServer({
     if (subscriptionUsage) {
       app.get('/api/subscription-usage', async (_req, res) => res.json(await subscriptionUsage()));
       app.post('/api/subscription-usage/refresh', async (_req, res) => {
+        if (!subscriptionUsage.canRefresh) throw new HttpError(404, 'No usage refresh command configured');
         try {
           res.json(await subscriptionUsage({ refresh: true }));
         } catch (error) {
@@ -450,7 +469,8 @@ export function createServer({
   // ---- websocket: live updates to every paired tablet ----
   const wss = new WebSocketServer({ noServer: true });
   server.on('upgrade', (req, socket, head) => {
-    const allowed = tablet ? tablet.allows(req, true) : auth.checkRequest(req);
+    // Browsers send the cookie from any page on this host, so a page on another port must not open the socket.
+    const allowed = tablet ? tablet.allows(req, true) : auth.checkRequest(req) && sameOriginSocket(req);
     if (req.url !== '/ws' || !allowed) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       return socket.destroy();

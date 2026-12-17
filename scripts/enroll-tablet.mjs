@@ -4,14 +4,14 @@ import { isIP } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { ROOT } from '../server/config.js';
+import { findOpenSsl } from '../server/openssl.js';
 
 const origin = process.argv[2];
 const url = new URL(origin);
 if (url.origin !== origin || url.protocol !== 'https:' || isIP(url.hostname) !== 4) {
   throw new Error('Pass the exact HTTPS origin using this PC’s LAN IPv4 address and the Sketchpad port, for example https://192.0.2.10:8830');
 }
-const gitOpenSsl = 'C:/Program Files/Git/usr/bin/openssl.exe';
-const openssl = process.env.SKETCHPAD_OPENSSL || (fs.existsSync(gitOpenSsl) ? gitOpenSsl : 'openssl');
+const openssl = findOpenSsl();
 const data = path.join(ROOT, 'data');
 fs.mkdirSync(data, { recursive: true });
 const out = fs.mkdtempSync(path.join(data, 'tablet-enrollment-'));

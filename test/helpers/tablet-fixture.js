@@ -1,3 +1,4 @@
+import { findOpenSsl } from '../../server/openssl.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,8 +12,7 @@ export async function tabletFixture(t, options = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sketchpad-tls-'));
   const file = (name) => path.join(temp, name);
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
-  const gitOpenSsl = 'C:/Program Files/Git/usr/bin/openssl.exe';
-  const openssl = process.env.SKETCHPAD_OPENSSL || (fs.existsSync(gitOpenSsl) ? gitOpenSsl : 'openssl');
+  const openssl = findOpenSsl();
   const run = (...args) => execFileSync(openssl, args, { cwd: temp, stdio: 'pipe', windowsHide: true });
   fs.writeFileSync(file('ca.conf'), [
     '[req]', 'distinguished_name=dn', 'x509_extensions=ca', '[dn]', '[ca]',

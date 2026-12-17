@@ -59,21 +59,37 @@ export class CheckInWatch {
   }
 
   #contains(file, marker, size, state) {
-    const needle = Buffer.from(marker);
-    if (size < state.offset) state.offset = 0; // Rewritten from scratch.
-    const start = Math.max(0, state.offset - (needle.length - 1));
-    if (size <= start) return false;
-    const chunk = Buffer.alloc(size - start);
-    let fd;
-    try {
-      fd = fs.openSync(file, 'r');
-      const read = fs.readSync(fd, chunk, 0, chunk.length, start);
+    return fileContains(file, marker, size, state);
+  }
+}
+
+/**
+ * Whether the bytes added to `file` since state.offset contain `marker`. Reads in fixed-size
+ * chunks, overlapping by the marker's length, and at most `maxBytes` per call, so a huge log
+ * never lands in memory at once. state.offset records how far it got for the next call.
+ */
+export function fileContains(file, marker, size, state, { chunkBytes = 1 << 20, maxBytes = 16 << 20 } = {}) {
+  const needle = Buffer.from(marker);
+  if (size < state.offset) state.offset = 0; // Rewritten from scratch.
+  const overlap = needle.length - 1;
+  const chunk = Buffer.alloc(Math.max(chunkBytes, needle.length * 2));
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    let budget = maxBytes;
+    while (budget > 0) {
+      const start = Math.max(0, state.offset - overlap);
+      if (size <= start || (start > 0 && size - start <= overlap)) return false;
+      const read = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - start), start);
+      if (read <= 0) return false;
       state.offset = start + read;
-      return chunk.subarray(0, read).includes(needle);
-    } catch {
-      return false;
-    } finally {
-      if (fd !== undefined) fs.closeSync(fd);
+      if (chunk.subarray(0, read).includes(needle)) return true;
+      budget -= read;
     }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
 }

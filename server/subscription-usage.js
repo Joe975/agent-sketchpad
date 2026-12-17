@@ -30,7 +30,7 @@ export function createSubscriptionUsage({
   collect = () => runCollector(refreshCommand),
 } = {}) {
   let collecting = null;
-  return async ({ refresh = false } = {}) => {
+  const read = async ({ refresh = false } = {}) => {
     if (refresh) {
       // Taps from two devices share one collector run.
       collecting ??= Promise.resolve().then(collect).finally(() => { collecting = null; });
@@ -72,4 +72,7 @@ export function createSubscriptionUsage({
       };
     });
   };
+  // Update only makes sense with a command that collects new readings.
+  read.canRefresh = Array.isArray(refreshCommand) && refreshCommand.length > 0;
+  return read;
 }

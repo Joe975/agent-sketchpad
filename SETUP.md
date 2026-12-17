@@ -84,13 +84,21 @@ New-NetFirewallRule -DisplayName "Sketchpad" -Direction Inbound -Protocol TCP -L
 
 Their Wi-Fi network must be set to **Private** in Windows for that rule to apply.
 
-## 6. Start and pair
+If someone once dismissed Windows' "allow access" prompt for Node.js, Windows added Block rules for `node.exe`, and those override the Allow rule. Check, and ask before removing any:
 
 ```powershell
-npm start
+Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -like '*node.exe' }
 ```
 
-The server prints its LAN addresses and a PIN. Give the person the address that starts with their home network prefix (often `192.168.`) and the PIN. On the tablet they open the address in Chrome and enter the PIN.
+## 6. Start and pair
+
+Start the server in its own window so it keeps running while you carry on. Don't run `npm start` in your own shell; it never returns.
+
+```powershell
+Start-Process powershell -ArgumentList '-NoExit', '-Command', 'npm start' -WorkingDirectory (Get-Location).Path
+```
+
+The server prints its LAN addresses and a PIN in that window. If you can't see it, run `npm run pin` for a new PIN and `ipconfig` for the address. Give the person the address that starts with their home network prefix (often `192.168.`) and the PIN. On the tablet they open the address in Chrome and enter the PIN.
 
 For certificate mode, follow `docs/TABLET_ENROLLMENT.md` now instead.
 
@@ -110,7 +118,7 @@ $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfil
 Register-ScheduledTask -TaskName "Sketchpad" -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME)
 ```
 
-Server output goes to `data/server.log` and `data/server.err.log`.
+It reads `port` from `sketchpad.config.json`. Server output goes to `data/server.log` and `data/server.err.log`. Stop the server window from step 6 first, or the logon copy finds the port taken and waits.
 
 ## 9. Finish
 

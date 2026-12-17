@@ -157,14 +157,14 @@ test('subscription readout sits with hardware and expands for usage windows and 
     hardwareStatus: async () => ({
       latest: { at: Date.now(), cpu: 13, ram: 66, gpu: 0 }, history: [], available: true, fresh: true,
     }),
-    subscriptionUsage: async ({ refresh = false } = {}) => [
+    subscriptionUsage: Object.assign(async ({ refresh = false } = {}) => [
       { id: 'claude', observedAt, windows: [
         quota(100, false, 'Fable'), quota(100, true, 'Opus'), quota(refresh ? 42 : 73),
         { ...quota(sharedCapped ? 100 : 12), window: '5h' },
       ] },
       { id: 'codex', observedAt, windows: [quota(64)] },
       { id: 'antigravity', observedAt, windows: [quota(0, false, 'Gemini Flash')] },
-    ],
+    ], { canRefresh: true }),
   });
   const context = await browser.newContext({
     ...TABLET, ignoreHTTPSErrors: true,

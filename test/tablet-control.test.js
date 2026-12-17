@@ -43,6 +43,8 @@ test('only the pinned tablet can view projects and submit updates over HTTPS and
   assert.deepEqual(JSON.parse(quotas.text), [{ id: 'claude', windows: [] }]);
   const config = await request('/api/config');
   assert.equal(JSON.parse(config.text).projectControl, true);
+  assert.equal(JSON.parse(config.text).subscriptionUsageRefresh, false, 'no refresh command, so no Update button');
+  assert.equal((await request('/api/subscription-usage/refresh', { method: 'POST', headers: { origin: ctx.origin } })).status, 404);
   assert.equal(config.headers['cache-control'], 'no-store');
   assert.equal((await request('/api/pair', { method: 'POST', headers: { origin: ctx.origin } })).status, 404);
   assert.equal((await request('/internal/approval', { method: 'POST', headers: { origin: ctx.origin } })).status, 404);
@@ -124,4 +126,32 @@ test('only the pinned tablet can view projects and submit updates over HTTPS and
   assert.equal(JSON.parse((await request('/api/projects/demo/repeats')).text)[0].id, repeat.id);
   assert.equal(JSON.parse((await post(`/api/repeats/${repeat.id}/stop`, {})).text).endReason, 'stopped');
   assert.equal((await post('/api/repeats/missing/stop', {})).status, 404);
+});
+
+test('certificate mode offers Always allow in a project, and the saved rule answers the next run', async (t) => {
+  const ctx = await tabletFixture(t);
+  const asked = [];
+  ctx.approvals.on('request', (approval) => asked.push(approval));
+  const run = async (text) => {
+    const session = ctx.store.createSession({ title: text, projectId: 'demo', agent: 'echo' });
+    ctx.runs.submit(session.id, { text });
+    return session;
+  };
+  const first = await run('first [approval]');
+  while (!asked.length) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(asked[0].always, 'this exact command');
+  ctx.approvals.resolve(asked[0].id, true, '', { always: true });
+  await ctx.runs.idle(first.id);
+  assert.equal(ctx.approvals.listRules().length, 1);
+  const second = await run('second [approval]');
+  await ctx.runs.idle(second.id);
+  assert.match(ctx.store.getSession(second.id).turns.at(-1).text, /^Echo \(approved\)/);
+  assert.equal(asked.length, 1, 'no prompt the second time');
+
+  const scratch = ctx.store.createSession({ title: 'scratch', projectId: 'scratch', agent: 'echo' });
+  ctx.runs.submit(scratch.id, { text: 'scratch [approval]' });
+  while (asked.length < 2) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(asked[1].always, null, 'scratch has no project page to remove rules on');
+  ctx.approvals.resolve(asked[1].id, true);
+  await ctx.runs.idle(scratch.id);
 });

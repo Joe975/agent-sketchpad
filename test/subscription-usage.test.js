@@ -84,3 +84,9 @@ process.exit(Number(process.env.COLLECTOR_EXIT || 0));`);
   await assert.rejects(runCollector([path.join(workspace, 'missing.exe'), script]), /not found/);
   await assert.rejects(runCollector(null), /No usage refresh command/);
 });
+
+test('Update is only offered when a refresh command is configured', () => {
+  assert.equal(createSubscriptionUsage({ snapshot: 'x.json' }).canRefresh, false);
+  assert.equal(createSubscriptionUsage({ snapshot: 'x.json', refreshCommand: [] }).canRefresh, false);
+  assert.equal(createSubscriptionUsage({ snapshot: 'x.json', refreshCommand: ['collector.exe'] }).canRefresh, true);
+});

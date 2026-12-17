@@ -468,7 +468,7 @@ export default function App() {
         {showSession ? <span className="session-title">{session.title}</span> : <span className="project-app-title">Sketchpad</span>}
         {config.projectControl && <div className="header-usage-widgets">
           <HardwareUsage machineName={config.machineName} />
-          {config.subscriptionUsage && <SubscriptionUsage />}
+          {config.subscriptionUsage && <SubscriptionUsage canRefresh={config.subscriptionUsageRefresh} />}
         </div>}
         <button className="icon-btn theme-btn" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Light theme' : 'Dark theme'} title={theme === 'dark' ? 'Light theme' : 'Dark theme'}>
           {theme === 'dark' ? <IconSun /> : <IconMoon />}

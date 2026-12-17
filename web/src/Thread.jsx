@@ -13,6 +13,8 @@ const SAFE_LINK = /^(https?:|mailto:)/i;
 marked.use({
   renderer: {
     html: ({ text }) => escapeHtml(text),
+    // Images in agent text would load any URL; show their alt text. Returned images come from the outbox.
+    image: ({ text }) => escapeHtml(text),
     // Links open in a new tab; anything but http(s)/mailto is shown as plain text.
     link({ href, title, tokens }) {
       const inner = this.parser.parseInline(tokens);

@@ -8,6 +8,8 @@ export const DEFAULTS = {
   port: 8830,
   host: '0.0.0.0',
   dataDir: path.join(ROOT, 'data'),
+  // Working folder for the scratch project. null = data/scratch, or outside this repo if data/ is inside it.
+  scratchDir: null,
   tabletTls: null,
   // How prompts refer to the person sending ("Sam sent this from the tablet"). null = "The user".
   userName: null,
@@ -31,6 +33,19 @@ export const DEFAULTS = {
   // Optional subscription usage readout (see docs/INTEGRATIONS.md). Off unless snapshot is set.
   subscriptionUsage: { snapshot: null, refreshCommand: null },
 };
+
+const OUTSIDE_SCRATCH = path.join(process.env.LOCALAPPDATA || os.homedir(), 'agent-sketchpad', 'scratch');
+
+/**
+ * The scratch project's folder. Agents read instructions (CLAUDE.md, AGENTS.md) and run git from the
+ * folders above where they work, so scratch must not sit inside this repo.
+ */
+export function scratchDir(config, { outside = OUTSIDE_SCRATCH } = {}) {
+  if (config.scratchDir) return path.resolve(config.scratchDir);
+  const inData = path.resolve(config.dataDir, 'scratch');
+  const rel = path.relative(ROOT, inData);
+  return rel.startsWith('..') || path.isAbsolute(rel) ? inData : outside;
+}
 
 function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);

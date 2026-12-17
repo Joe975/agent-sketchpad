@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { scratchDir } from './config.js';
 
 /**
  * Projects an agent can work in: git repos directly under each project root,
@@ -16,7 +17,7 @@ export function listProjects(config) {
     out.push({ id: name, name, dir: path.resolve(dir), mtime });
   };
 
-  const scratch = path.join(config.dataDir, 'scratch');
+  const scratch = scratchDir(config);
   fs.mkdirSync(scratch, { recursive: true });
 
   for (const root of config.projectRoots ?? []) {

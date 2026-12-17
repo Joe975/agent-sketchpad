@@ -44,7 +44,6 @@ server.listen(config.port, config.host, () => {
   console.log(`Sketchpad listening on port ${config.port}`);
   for (const h of hosts) console.log(`  http://${h}:${config.port}`);
   console.log(`\nPair a tablet: open one of the addresses above and enter PIN ${pin} (valid 10 minutes).`);
-  console.log(`Or open http://${hosts[1] ?? hosts[0]}:${config.port}/pair?token=${auth.token}`);
   console.log('New PIN later: npm run pin');
 });
 

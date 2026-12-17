@@ -51,7 +51,7 @@ function SubscriptionWindow({ row }) {
   );
 }
 
-export default function SubscriptionUsage() {
+export default function SubscriptionUsage({ canRefresh = false }) {
   const { data, failed, update } = useUsageReading('/api/subscription-usage', 60_000);
   const [updating, setUpdating] = useState(false);
   const [updateError, setUpdateError] = useState('');
@@ -76,7 +76,7 @@ export default function SubscriptionUsage() {
   return (
     <UsageWidget id="subscription" title="AI subscription usage" readings={providers}
       caption="Percent used in each subscription window"
-      actions={<button className="btn small" type="button" disabled={updating} onClick={refresh}>
+      actions={canRefresh && <button className="btn small" type="button" disabled={updating} onClick={refresh}>
         {updating ? 'Updating…' : 'Update'}
       </button>}>
       {failed && <p className="usage-note" role="status">Could not refresh the readings.</p>}

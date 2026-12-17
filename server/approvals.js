@@ -35,9 +35,11 @@ export function describeScope({ toolName, kind }) {
  * Events: 'request' (approval), 'resolved' ({ id, allow }).
  */
 export class Approvals extends EventEmitter {
-  constructor({ timeoutMs = 600_000, rulesFile = null } = {}) {
+  /** canSaveRules(projectId): whether Always allow is offered there (it needs a page to remove rules on). */
+  constructor({ timeoutMs = 600_000, rulesFile = null, canSaveRules = () => true } = {}) {
     super();
     this.timeoutMs = timeoutMs;
+    this.canSaveRules = canSaveRules;
     this.rulesFile = rulesFile;
     this.runs = new Map(); // secret -> { runId, sessionId, turnId, agent, projectId }
     this.pendingById = new Map(); // id -> { approval, resolve, timer, secret, scope }
@@ -95,7 +97,7 @@ export class Approvals extends EventEmitter {
   request({ secret, toolName, input, detail }) {
     const meta = this.runs.get(secret);
     if (!meta) return Promise.reject(Object.assign(new Error('unknown run'), { status: 403 }));
-    const scope = meta.projectId ? ruleScope(toolName, input) : null;
+    const scope = meta.projectId && this.canSaveRules(meta.projectId) ? ruleScope(toolName, input) : null;
     if (scope && this.#findRule(meta, scope)) return Promise.resolve({ allow: true, message: 'Allowed by a saved rule' });
     const approval = {
       id: newId(),
