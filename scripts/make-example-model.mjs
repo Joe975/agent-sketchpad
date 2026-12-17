@@ -49,7 +49,7 @@ const manifest = {
   description: 'Three-part example. Tap Add pin, then tap a surface to leave a note for your agent.',
   units: 'mm',
   up: 'Z',
-  source: 'phone-stand',
+  source: '../../scripts/make-example-model.mjs',
   parts: parts.map(({ id, name, color }) => ({ id, name, color, file: `${id}.stl` })),
 };
 fs.writeFileSync(path.join(out, 'model.json'), JSON.stringify(manifest, null, 2) + '\n');

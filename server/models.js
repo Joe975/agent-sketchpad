@@ -69,7 +69,8 @@ export class Models {
     const project = findProject(this.config, session.projectId);
     if (!project) throw new HttpError(404, 'Project no longer exists');
     const models = this.examples().filter((m) => m.projectId === project.id).map((m) => ({
-      ...m, source: path.join(project.dir, m.source),
+      // A bundled example names its source relative to its own folder.
+      ...m, source: path.resolve(m.directory, m.source),
       parts: m.parts.map((p) => ({ ...p, file: path.join(m.directory, p.file) })),
     }));
     const files = [];

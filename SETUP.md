@@ -74,6 +74,8 @@ npm run test:e2e
 
 If a test fails, report the failing test name and output to the person. Don't change tests to make them pass.
 
+If `npm run build` says `'pnpm' is not recognized`, the installed packages are out of date (for example after a `git pull`). Run `corepack pnpm install` again, then retry.
+
 ## 5. Let the tablet reach the PC
 
 The tablet connects over the local network on port 8830, or whatever `port` you set. Windows Firewall usually blocks this. Ask the person before adding a rule. The command needs an elevated PowerShell:

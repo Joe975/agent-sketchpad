@@ -1,7 +1,11 @@
 // check-private: generic examples
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GENERIC_RULES, personalRules, scanText } from '../scripts/check-private.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { GENERIC_RULES, fileText, personalRules, scanRepo, scanText } from '../scripts/check-private.mjs';
 
 test('generic rules flag real emails, LAN addresses and user folders but allow documentation examples', () => {
   const text = [
@@ -22,4 +26,23 @@ test('personal patterns come from a file, ignore comments and match case-insensi
   const rules = personalRules('# my machine\nMYDESK\n\nsecret-project\n');
   assert.equal(rules.length, 2);
   assert.deepEqual(scanText('Runs on mydesk\nnothing here\nthe Secret-Project repo', rules).map((h) => h.line), [1, 3]);
+});
+
+test('binary files are still scanned for embedded text', () => {
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0]), Buffer.from('tEXtAuthor\0MYDESK'), Buffer.from([0xff, 0])]);
+  assert.deepEqual(scanText(fileText(png), personalRules('MYDESK')).map((h) => h.match), ['MYDESK']);
+});
+
+test('commit messages are scanned as well as files and authors', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-private-'));
+  try {
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Sam', '-c', 'user.email=sam@example.com', ...args], { cwd: dir });
+    git('init', '-q');
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'nothing personal\n');
+    git('add', 'a.txt');
+    git('commit', '-q', '-m', 'Tested on MYDESK');
+    assert.deepEqual(scanRepo(dir, personalRules('MYDESK')).problems, ['commit message: personal pattern /MYDESK/: MYDESK']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -18,7 +18,7 @@ export function intervalLabel(minutes) {
   return minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
 }
 
-const time = (ms) => new Date(ms).toLocaleString('en-NZ', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const time = (ms) => new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
 /** One line about where a repeat is up to. */
 export function repeatStatus(repeat, now = Date.now()) {

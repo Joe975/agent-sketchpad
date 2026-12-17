@@ -12,7 +12,17 @@
   - Agent CLIs installed by npm (`.cmd` shims) now start: `server/agents/resolve-command.js` unwraps them to `node <script>` or the bundled exe.
   - Removed the unused `POST /api/pin`, which a DNS-rebinding page could have used to pair. PINs come only from `npm run pin`.
   - SETUP covers Node 25+ (no bundled corepack), the corepack download prompt and the pinned Playwright version.
-- `npm test` (102) and `npm run test:e2e` (14) pass.
+- Review should-fix items, all done:
+  - `scratch` lives outside the repo (`scratchDir`, default `%LOCALAPPDATA%\agent-sketchpad\scratch`).
+  - Plain HTTP mode sends the CSP and security headers, refuses WebSocket upgrades from other origins, and the thread no longer loads remote images.
+  - The server no longer prints a pairing link with the device token.
+  - OpenSSL is found through `git --exec-path` (`server/openssl.js`), or `SKETCHPAD_OPENSSL`.
+  - `keep-running.ps1` reads the port from the config and creates `data/`; SETUP starts the server in its own window and checks for firewall Block rules. `restart-when-idle.ps1` removed.
+  - Check-in watches scan files in 1 MiB chunks, up to 16 MiB.
+  - **Update** on the usage readout only shows with a `refreshCommand`; **Always allow** only in certificate mode, outside `scratch`.
+  - The example model's `source` points at its generator; repos with the same name in two roots get distinct ids.
+  - Dates use the browser's or system locale; `machineName: null` falls back to "This PC"; `check:private` scans binaries and commit messages.
+- `npm test` (112) and `npm run test:e2e` (14) pass.
 
 ## Removed from the private build
 
@@ -21,20 +31,7 @@
 
 ## Next
 
-Review findings not fixed yet, most important first:
-
-- [ ] Scratch lives in `data/scratch` inside this repo, so scratch runs read this repo's AGENTS.md and `git` acts on this checkout. Move it outside the repo or `git init` it.
-- [ ] Plain HTTP mode: send the CSP and security headers too, check `Origin` on `/ws` upgrades, and stop marked rendering remote images in `web/src/Thread.jsx`.
-- [ ] `server/index.js` prints a pairing link with the permanent device token (and `keep-running.ps1` logs it). Remove it or make it single-use.
-- [ ] OpenSSL lookup only tries `C:/Program Files/Git`; derive it from `git --exec-path` (tests and enrollment).
-- [ ] `keep-running.ps1`: read `port` from the config and create `data/`. SETUP step 6 should start the server in the background, and check for Windows Firewall Block rules on node.exe.
-- [ ] `check-in-watch.js` reads a whole watched file into memory; scan in chunks.
-- [ ] Hide **Update** on the usage readout when no `refreshCommand` is set; Always allow points to a rules list that HTTP mode lacks.
-- [ ] Example model `source` resolves to a missing folder; duplicate repo names across roots collide.
-- [ ] Nits: `en-NZ` locale in `server/store.js` and `web/src/repeat-form.js`; `machineName: null` shows "null hardware"; "one-minute averages" text vs the built-in sampler; `restart-when-idle.ps1` is unused; `check:private` skips binaries and commit messages.
-
-Later:
-
+- [ ] Create the public GitHub repo `Joe975/agent-sketchpad` and push.
 - [ ] Run `SETUP.md` on a clean Windows machine or VM with only one agent CLI installed.
 - [ ] Add a CI workflow that runs `npm test` and the generic `check:private` rules.
 - [ ] Cross-platform server (macOS, Linux): screenshots, process trees and the PowerShell helpers are Windows-only.

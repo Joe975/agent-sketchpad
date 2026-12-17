@@ -1,4 +1,4 @@
-// Scans tracked and staged files, and commit author emails, for personal data before it is published.
+// Scans tracked and staged files, commit authors and commit messages, for personal data before it is published.
 // Generic rules live here. Your own names, hosts and paths go in a patterns file outside the repo:
 //   %USERPROFILE%/.config/sketchpad/private-patterns.txt  (or set SKETCHPAD_PRIVATE_PATTERNS)
 // One case-insensitive regular expression per line; lines starting with # are comments.
@@ -44,35 +44,45 @@ function git(args, cwd) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
 
-function main() {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const patternsFile = process.env.SKETCHPAD_PRIVATE_PATTERNS
-    || path.join(os.homedir(), '.config', 'sketchpad', 'private-patterns.txt');
-  const personal = fs.existsSync(patternsFile) ? personalRules(fs.readFileSync(patternsFile, 'utf8')) : [];
-  if (!personal.length) console.warn(`No personal patterns at ${patternsFile}; running generic checks only.`);
-  const rules = [...GENERIC_RULES, ...personal];
+/** File contents as text. Binary files (images, models) are read byte for byte so embedded text such as metadata is still checked. */
+export function fileText(buffer) {
+  return buffer.toString(buffer.includes(0) ? 'latin1' : 'utf8');
+}
 
+/** Problems found in a repository's files and history, as printable lines. */
+export function scanRepo(root, personal) {
+  const rules = [...GENERIC_RULES, ...personal];
   const files = new Set([...git(['ls-files', '-z'], root).split('\0'), ...git(['diff', '--cached', '--name-only', '-z'], root).split('\0')]);
   const problems = [];
   for (const file of files) {
     if (!file || file === 'pnpm-lock.yaml') continue;
     const full = path.join(root, file);
     if (!fs.existsSync(full)) continue;
-    const buffer = fs.readFileSync(full);
-    if (buffer.includes(0)) continue; // binary
-    const text = buffer.toString('utf8');
+    const text = fileText(fs.readFileSync(full));
     const fileRules = text.includes(GENERIC_EXAMPLES_MARKER) ? personal : rules;
     for (const hit of scanText(text, fileRules)) problems.push(`${file}:${hit.line}: ${hit.rule}: ${hit.match}`);
   }
   let authors = '';
   try { authors = git(['log', '--all', '--format=%an <%ae>%n%cn <%ce>'], root); } catch { /* no commits yet */ }
   for (const hit of scanText([...new Set(authors.split('\n'))].join('\n'), rules)) problems.push(`commit author: ${hit.rule}: ${hit.match}`);
+  let messages = '';
+  try { messages = git(['log', '--all', '--format=%B'], root); } catch { /* no commits yet */ }
+  for (const hit of scanText(messages, rules)) problems.push(`commit message: ${hit.rule}: ${hit.match}`);
+  return { problems, fileCount: files.size };
+}
 
+function main() {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const patternsFile = process.env.SKETCHPAD_PRIVATE_PATTERNS
+    || path.join(os.homedir(), '.config', 'sketchpad', 'private-patterns.txt');
+  const personal = fs.existsSync(patternsFile) ? personalRules(fs.readFileSync(patternsFile, 'utf8')) : [];
+  if (!personal.length) console.warn(`No personal patterns at ${patternsFile}; running generic checks only.`);
+  const { problems, fileCount } = scanRepo(root, personal);
   if (problems.length) {
     console.error(`Possible personal data (${problems.length}):\n${problems.join('\n')}`);
     process.exit(1);
   }
-  console.log(`No personal data found in ${files.size} files (${personal.length} personal patterns).`);
+  console.log(`No personal data found in ${fileCount} files (${personal.length} personal patterns).`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

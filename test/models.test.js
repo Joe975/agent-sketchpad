@@ -50,6 +50,7 @@ test('project models list nested STL files and scratch shows the example assembl
   assert.ok(list.some((m) => m.id === 'phone-stand' && m.example));
   const model = (await json(`${url}/phone-stand`)).body;
   assert.equal(model.units, 'mm'); assert.equal(model.parts.length, 3);
+  assert.ok(fs.existsSync(model.source), 'the example names a real source file');
   const asset = await fetch(`${base}${url}/phone-stand/parts/back`, { headers });
   assert.equal(asset.status, 200); assert.ok((await asset.arrayBuffer()).byteLength > 84);
   assert.equal((await json(`${url}/missing`)).status, 404);

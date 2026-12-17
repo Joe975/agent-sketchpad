@@ -50,7 +50,7 @@ function History({ samples, metric }) {
   );
 }
 
-export default function HardwareUsage({ machineName = 'This PC' }) {
+export default function HardwareUsage({ machineName }) {
   const { data: reading, failed } = useUsageReading('/api/hardware', 10_000);
   const latest = reading?.latest;
   const samples = reading?.history ?? [];
@@ -63,10 +63,10 @@ export default function HardwareUsage({ machineName = 'This PC' }) {
   }));
 
   return (
-    <UsageWidget id="hardware" title={`${machineName} hardware`} tooltip={status}
+    <UsageWidget id="hardware" title={`${machineName || 'This PC'} hardware`} tooltip={status}
       caption={latest && `Last sample ${sampleTime.format(new Date(latest.at))}`} readings={readings}>
       {status && <p className="usage-note" role="status">{status}</p>}
-      {historyAvailable && <p className="usage-note">Last hour of usage, in one-minute averages. Gaps show missing readings.</p>}
+      {historyAvailable && <p className="usage-note">Last hour of usage, one reading a minute. Gaps show missing readings.</p>}
       <div className="hardware-metrics">
         {METRICS.map(({ key, label, tone }) => (
           <div className="hardware-metric" key={key} data-metric={key} data-tone={tone}>

@@ -19,7 +19,8 @@ test('plain HTTP mode sends the security headers and refuses sockets opened by o
   const res = await fetch(`http://${host}/api/health`);
   const csp = res.headers.get('content-security-policy');
   assert.match(csp, /img-src 'self' data: blob:;/);
-  assert.match(csp, new RegExp(`connect-src 'self' ws://${host.replace(/\./g, '\\.')};`));
+  // The canvas fetches captured views and pasted images from data: and blob: URLs.
+  assert.match(csp, new RegExp(`connect-src 'self' data: blob: ws://${host.replace(/\./g, '\\.')};`));
   assert.equal(res.headers.get('cache-control'), 'no-store');
 
   const cookie = `sp_auth=${ctx.auth.token}`;

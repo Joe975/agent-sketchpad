@@ -66,7 +66,7 @@ Each send starts a headless process in the chosen project folder:
 | Codex | `codex exec --json -i sketch.png` (`exec resume <id>` for follow-ups) | `workspace-write` sandbox. Codex in exec mode never asks; commands outside the sandbox fail. |
 | Antigravity CLI | `agy acp` | Antigravity's `auto` mode plus your account's rules. Set `agents.antigravity.mode` to `default`, `accept-edits` or `plan` to change it. Approval requests appear on the tablet. |
 
-**Always allow** on the approval dialog saves a rule for that agent in that project: the exact command, file or address. Rules live in `data/approval-rules.json`; remove them on the project page.
+In certificate mode, **Always allow** on the approval dialog saves a rule for that agent in that project: the exact command, file or address. Rules live in `data/approval-rules.json`; remove them on the project page. Plain HTTP mode and the `scratch` project only offer Allow and Deny.
 
 Claude runs are named `Sketchpad: <title>`, so `claude --resume` at the desk lists them.
 
@@ -80,8 +80,9 @@ The prompt gives the agent the sketch and an outbox folder. A PNG, JPG or STL it
 |---|---|
 | `userName` | How prompts refer to you ("Sam sent this from their tablet"). Default "The user". |
 | `machineName` | Label on the hardware widget. Default: the PC's hostname. |
-| `projectRoots` | Folders whose git repos appear as projects. |
+| `projectRoots` | Folders whose git repos appear as projects. Two repos with the same folder name get the parent folder added to the second one's name. |
 | `extraProjects` | `[{ "name", "dir" }]` for folders outside those roots. |
+| `scratchDir` | Folder for the `scratch` project. Default `%LOCALAPPDATA%\agent-sketchpad\scratch`, kept outside this repo so scratch runs don't pick up its AGENTS.md or git history. |
 | `agents.<id>.enabled` | Turn `claude`, `codex`, `antigravity` or the test agent `echo` on or off. |
 | `agents.<id>.command` | Executable path if the CLI isn't on the server's PATH. |
 | `agents.<id>.model`, `effort`, `models` | What Default means, and the picker list (`[{"id", "label", "efforts": [...]}]`). |

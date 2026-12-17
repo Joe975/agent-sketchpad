@@ -111,7 +111,7 @@ export class Store {
     const now = Date.now();
     const session = {
       id: newId(),
-      title: title || `Sketch ${new Date(now).toLocaleString('en-NZ', { dateStyle: 'medium', timeStyle: 'short' })}`,
+      title: title || `Sketch ${new Date(now).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`,
       projectId,
       agent,
       createdAt: now,

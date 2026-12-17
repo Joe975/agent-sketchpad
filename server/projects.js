@@ -10,11 +10,17 @@ import { scratchDir } from './config.js';
 export function listProjects(config) {
   const out = [];
   const seen = new Set();
+  const ids = new Set(['scratch']);
   const add = (name, dir, mtime = 0) => {
     const key = path.resolve(dir).toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ id: name, name, dir: path.resolve(dir), mtime });
+    // Two roots can hold repos with the same folder name; the later one is labelled with its parent folder.
+    let id = name;
+    if (ids.has(id.toLowerCase())) id = `${name} (${path.basename(path.dirname(path.resolve(dir)))})`;
+    for (let n = 2; ids.has(id.toLowerCase()); n++) id = `${name} (${n})`;
+    ids.add(id.toLowerCase());
+    out.push({ id, name: id, dir: path.resolve(dir), mtime });
   };
 
   const scratch = scratchDir(config);

@@ -15,6 +15,7 @@ This repo is public. Never commit personal data: real names, emails, hostnames, 
 
 ## Gotchas
 
+- If `npm run build` fails with `'pnpm' is not recognized`, pnpm found stale dependencies and tried to run a bare `pnpm install`. Run `corepack pnpm install`.
 - Use `corepack pnpm` (pinned to pnpm 11.25 in `package.json`). One workspace (`pnpm-workspace.yaml` lists `web`), one lockfile at the root.
 - If Playwright's headless shell isn't installed, the e2e test falls back to the newest `%LOCALAPPDATA%\ms-playwright\chromium-*\chrome-win64\chrome.exe`; override with `SKETCHPAD_CHROMIUM`.
 - The tablet loads the app over plain HTTP, which is not a secure context: no `crypto.randomUUID`, no service worker, no clipboard API. Use `randomId()` from `web/src/api.js`.

@@ -513,7 +513,8 @@ test('sketch, send, see reply, annotate it, send revision, approve a tool', asyn
   await reply.fill('Draft while the agent works');
   assert.equal(await page.getByRole('button', { name: 'Queue', exact: true }).isEnabled(), true);
   await page.screenshot({ path: path.join(ARTIFACTS, 'approval.png') });
-  await page.getByRole('button', { name: 'Always allow' }).waitFor();
+  // Plain HTTP mode can't save rules, so only certificate mode offers Always allow.
+  assert.equal(await page.getByRole('button', { name: 'Always allow' }).count(), 0);
   await page.getByRole('button', { name: 'Allow', exact: true }).click();
   await page.getByText('Echo (approved): run tests [approval] [resumed] {echo-small high}', { exact: true }).waitFor();
   assert.deepEqual(ctx.store.getSession(sessionId).turns.at(-2).images, []);
