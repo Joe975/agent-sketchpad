@@ -1,4 +1,4 @@
-.tablet-header { position: relative; flex-wrap: wrap; }
+.topbar { position: relative; flex-wrap: wrap; }
 .header-usage-widgets { display: flex; gap: 6px; }
 .usage-widget { flex: 1; min-width: 0; }
 .usage-summary {
@@ -68,7 +68,7 @@
 .usage-note { margin: 10px 0; }
 
 @media (max-width: 1400px) {
-  .tablet-header.has-session .header-usage-widgets { order: 1; margin-inline-start: auto; }
+  .topbar.has-session .header-usage-widgets { order: 1; margin-inline-start: auto; }
 }
 @media (max-width: 560px) {
   .header-usage-widgets { order: 1; flex: 1 0 100%; }
