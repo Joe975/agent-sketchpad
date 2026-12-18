@@ -54,7 +54,7 @@ The Projects view needs certificate mode, which pins one tablet with a client ce
 - **Send model feedback.** **Send** in Models captures the view and includes the model paths and pins. **Sketch on view** copies the view to the canvas so you can draw arrows first.
 - **Find more models.** Models lists STL files under the project's `models/`, `projects/*/models/` and `components/stl/` folders, plus any STL an agent returned in this session. Files over 50 MB are skipped.
 
-In certificate mode, **Projects** adds a project browser. Search repos and read their STATUS, TASKS and README files. See recent commits and Sketchpad chats, and flag the ones to keep on top. Start an update with an instruction and attachments, or set up a repeating instruction. The header shows CPU and RAM use, and optionally your agent subscription usage ([docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)).
+The header shows CPU and RAM use in both modes. In certificate mode, **Projects** adds a project browser. Search repos and read their STATUS, TASKS and README files. See recent commits and Sketchpad chats, and flag the ones to keep on top. Start an update with an instruction and attachments, or set up a repeating instruction. Certificate mode can also show your agent subscription usage in the header ([docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)).
 
 ## How agents run
 

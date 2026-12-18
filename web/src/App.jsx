@@ -466,10 +466,10 @@ export default function App() {
         </button>}
         <span className={`dot ${liveStatus}`} title={liveStatus} />
         {showSession ? <span className="session-title">{session.title}</span> : <span className="project-app-title">Sketchpad</span>}
-        {config.projectControl && <div className="header-usage-widgets">
+        <div className="header-usage-widgets">
           <HardwareUsage machineName={config.machineName} />
           {config.subscriptionUsage && <SubscriptionUsage canRefresh={config.subscriptionUsageRefresh} />}
-        </div>}
+        </div>
         <button className="icon-btn theme-btn" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Light theme' : 'Dark theme'} title={theme === 'dark' ? 'Light theme' : 'Dark theme'}>
           {theme === 'dark' ? <IconSun /> : <IconMoon />}
         </button>

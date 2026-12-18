@@ -1,6 +1,6 @@
 # Optional header readouts
 
-In certificate mode the Sketchpad header shows hardware use, and optionally subscription usage. Both read simple JSON, so you can feed them from any tool.
+The Sketchpad header shows hardware use, and in certificate mode optionally subscription usage. Both read simple JSON, so you can feed them from any tool.
 
 ## Hardware
 

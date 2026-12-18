@@ -211,8 +211,9 @@ export function createServer({
     });
   });
 
+  app.get('/api/hardware', async (_req, res) => res.json(await hardwareStatus()));
+
   if (tablet) {
-    app.get('/api/hardware', async (_req, res) => res.json(await hardwareStatus()));
     if (subscriptionUsage) {
       app.get('/api/subscription-usage', async (_req, res) => res.json(await subscriptionUsage()));
       app.post('/api/subscription-usage/refresh', async (_req, res) => {

@@ -653,3 +653,23 @@ test('Antigravity gets a goal as the bare message and Sketchpad context as an ap
   fs.rmSync(dir, { recursive: true, force: true });
   assert.equal(events.find((e) => e.type === 'result')?.text, 'message=/goal tests pass context=true');
 });
+
+test('hardware reading is served in normal mode behind pairing', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-hw-'));
+  const config = loadConfig({ file: null, overrides: {
+    dataDir, projectRoots: [],
+    agents: { claude: { enabled: false }, codex: { enabled: false }, echo: { enabled: true } },
+  } });
+  const reading = { latest: { cpu: 12, ram: 64, gpu: 0 }, history: [], available: true, fresh: true };
+  const srv = createServer({ config, hardwareStatus: async () => reading });
+  await new Promise((resolve) => srv.server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const url = `http://127.0.0.1:${srv.server.address().port}`;
+  assert.equal((await fetch(url + '/api/hardware')).status, 401);
+  const res = await fetch(url + '/api/hardware', { headers: { authorization: `Bearer ${srv.auth.token}` } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), reading);
+});
