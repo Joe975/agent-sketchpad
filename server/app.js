@@ -50,6 +50,8 @@ export function sameOriginSocket(req) {
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 
 const INLINE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf', '.txt', '.md', '.log', '.json', '.csv']);
+// Paths come from our own lookups. Express would otherwise 404 anything under a dot-folder, such as a .worktrees checkout.
+const SEND_FILE = { dotfiles: 'allow' };
 const MAX_UPLOADS = 8;
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // inside the JSON message; larger files stream to /api/uploads
 const REQUEST_TIMEOUT_MS = 60 * 60 * 1000; // Node's 5 minutes would cut off a long video on slow Wi-Fi
@@ -440,7 +442,7 @@ export function createServer({
     const part = model.parts.find((p) => p.id === req.params.partId);
     if (!part) throw new HttpError(404, 'No such part');
     if (!tablet) res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(part.file);
+    res.sendFile(part.file, SEND_FILE);
   });
   app.put('/api/sessions/:id/models/:modelId/review', (req, res) => {
     const session = sessionParam(req);
@@ -557,7 +559,7 @@ export function createServer({
     // Uploads are untrusted: show known-safe types inline, download the rest.
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (!INLINE_EXT.has(path.extname(p).toLowerCase())) res.setHeader('Content-Disposition', 'attachment');
-    res.sendFile(p);
+    res.sendFile(p, SEND_FILE);
   });
 
   app.post('/api/sessions/:id/screenshot', async (req, res, next) => {
@@ -590,7 +592,7 @@ export function createServer({
   // ---- web app ----
   if (fs.existsSync(webDist)) {
     app.use(express.static(webDist, { index: false, maxAge: '1h', cacheControl: !tablet }));
-    app.get(/^(?!\/api\/|\/internal\/|\/ws$).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html'), { cacheControl: !tablet }));
+    app.get(/^(?!\/api\/|\/internal\/|\/ws$).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html'), { ...SEND_FILE, cacheControl: !tablet }));
   }
 
   app.use((err, _req, res, _next) => {

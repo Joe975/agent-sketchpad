@@ -606,6 +606,25 @@ test('queued messages wait for the running agent, then send in order; removal wo
   await ctx.runs.idle(s.id);
 });
 
+test('files are served from a data folder inside a dot-folder', async () => {
+  const dataDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sp-dot-')), '.worktrees', 'data');
+  const webDist = path.join(dataDir, 'dist');
+  fs.mkdirSync(webDist, { recursive: true });
+  fs.writeFileSync(path.join(webDist, 'index.html'), '<title>Sketchpad</title>');
+  const config = loadConfig({ file: null, overrides: { dataDir, projectRoots: [],
+    agents: { claude: { enabled: false }, codex: { enabled: false }, echo: { enabled: true } } } });
+  const dotted = createServer({ config, webDist });
+  await new Promise((r) => dotted.server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${dotted.server.address().port}`;
+  const auth = { authorization: `Bearer ${dotted.auth.token}` };
+  try {
+    assert.equal((await fetch(url)).status, 200);
+    const s = dotted.store.createSession({ projectId: 'scratch', agent: 'echo' });
+    const name = dotted.store.saveImage(s.id, Buffer.from('png'));
+    assert.equal((await fetch(`${url}/api/sessions/${s.id}/files/${name}`, { headers: auth })).status, 200);
+  } finally { await new Promise((r) => dotted.server.close(r)); }
+});
+
 test('stopping the agent sends the queued message, and later messages go behind held ones', async () => {
   const s = await json('/api/sessions', { method: 'POST', body: JSON.stringify({ projectId: 'scratch', agent: 'echo' }) });
   const post = (text) => api(`/api/sessions/${s.id}/queue`, { method: 'POST', body: JSON.stringify({ text }) });
