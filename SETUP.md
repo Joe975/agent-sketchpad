@@ -53,6 +53,7 @@ Create `sketchpad.config.json` in the repo root. Start from `sketchpad.config.ex
 ```
 
 - Turn off agents they don't use. Claude and Codex are on by default; Antigravity is off.
+- Tell them what each agent may do without asking. Claude follows their own Claude Code settings. Codex can write in the project folder and asks before leaving it. Antigravity runs in `auto` mode, where edits and safe commands go ahead; set `agents.antigravity.mode` to `default` if they want to be asked before every command and edit.
 - If a CLI isn't on PATH for a background process, set `agents.<id>.command` to its full path from `where.exe claude`. Use the `.exe` or `.cmd` it lists, never a `.ps1`.
 - Check every folder in `projectRoots` and `extraProjects` exists.
 
@@ -100,7 +101,7 @@ Start the server in its own window so it keeps running while you carry on. Don't
 Start-Process powershell -ArgumentList '-NoExit', '-Command', 'npm start' -WorkingDirectory (Get-Location).Path
 ```
 
-The server prints its LAN addresses and a PIN in that window. If you can't see it, run `npm run pin` for a new PIN and `ipconfig` for the address. Give the person the address that starts with their home network prefix (often `192.168.`) and the PIN. On the tablet they open the address in Chrome and enter the PIN.
+The server prints its LAN addresses and a PIN in that window. Fix anything it lists as a **Warning** first: a web app that isn't built, or a project folder or agent CLI it can't find. If you can't see it, run `npm run pin` for a new PIN and `ipconfig` for the address. Give the person the address that starts with their home network prefix (often `192.168.`) and the PIN. On the tablet they open the address in Chrome and enter the PIN.
 
 For certificate mode, follow `docs/TABLET_ENROLLMENT.md` now instead.
 
@@ -120,7 +121,7 @@ $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfil
 Register-ScheduledTask -TaskName "Sketchpad" -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME)
 ```
 
-It reads `port` from `sketchpad.config.json`. Server output goes to `data/server.log` and `data/server.err.log`. Stop the server window from step 6 first, or the logon copy finds the port taken and waits.
+It reads `port` from `sketchpad.config.json`. Server output goes to `data/server.log` and `data/server.err.log`; errors from earlier runs are kept in `data/server.err.old.log`. Stop the server window from step 6 first, or the logon copy finds the port taken and waits.
 
 ## 9. Finish
 
