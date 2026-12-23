@@ -1,6 +1,6 @@
 .topbar { position: relative; flex-wrap: wrap; }
 .header-usage-widgets { display: flex; gap: 6px; }
-.usage-widget { flex: 1; min-width: 0; }
+.usage-widget { flex: 1 1 auto; min-width: 0; }
 .usage-summary {
   display: flex;
   align-items: center;
