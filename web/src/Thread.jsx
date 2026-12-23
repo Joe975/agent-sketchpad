@@ -141,15 +141,30 @@ function AgentTurn({ turn, sessionId, agentLabel, onOpenImage, onAnnotate, onRev
 }
 
 export default function Thread({ session, agentLabels, onOpenImage, onAnnotate, onReview, onReviewVideo, onCancel, onOpenChat, onStart, schedule = null }) {
+  const box = useRef(null);
   const end = useRef(null);
+  const follow = useRef(true);
   const last = session?.turns.at(-1);
   const lastLen = last?.log?.length ?? 0;
+  // Opening a chat or sending a message goes to the newest turn. After that, new steps and the
+  // reply only scroll the thread while you are at the bottom, so you can read back meanwhile.
   useEffect(() => {
+    follow.current = true;
+    toNewest();
+  }, [session?.id, session?.turns.length]);
+  useEffect(() => {
+    if (follow.current) toNewest();
+  }, [lastLen, last?.status]);
+  function toNewest() {
     // The main chat's plan can be longer than the screen, so a finished reply there opens at its top.
     const top = session?.main && last?.role === 'agent' && last.status !== 'running' ? end.current?.previousElementSibling : null;
     if (top) top.scrollIntoView({ block: 'start' });
     else end.current?.scrollIntoView({ block: 'end' });
-  }, [session?.id, session?.turns.length, lastLen, last?.status]);
+  }
+  const onScroll = () => {
+    const el = box.current;
+    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
 
   if (!session) return null;
   if (!session.turns.length && session.main) {
@@ -170,7 +185,7 @@ export default function Thread({ session, agentLabels, onOpenImage, onAnnotate, 
   }
   const continueFrom = continuationTurn(session);
   return (
-    <div className="thread" onClick={(event) => {
+    <div className="thread" ref={box} onScroll={onScroll} onClick={(event) => {
       const link = event.target.closest('a[data-chat]');
       if (!link) return;
       event.preventDefault();
