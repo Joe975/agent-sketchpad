@@ -225,6 +225,13 @@ test('subscription readout sits with hardware and expands for usage windows and 
     assert.equal(await summary.getByText('64%').count(), 1);
     assert.equal(await summary.getByText('0%', { exact: true }).count(), 1);
     assert.equal(await panel.count(), 0);
+    // Each header box holds its own readings and arrow, whatever the other boxes show.
+    const spilling = () => page.locator('.usage-summary').evaluateAll((boxes) => boxes.filter((box) => {
+      const { left, right } = box.getBoundingClientRect();
+      const parts = [...box.querySelectorAll('.usage-reading, .usage-chevron')].map((part) => part.getBoundingClientRect());
+      return parts.some((part, i) => part.left < left || part.right > right || (i && part.left < parts[i - 1].right));
+    }).map((box) => box.textContent));
+    assert.deepEqual(await spilling(), []);
     await summary.screenshot({ path: path.join(ARTIFACTS, 'subscription-capped-header.png'), scale: 'css' });
     await hardware.tap();
     const hardwarePanel = page.getByRole('region', { name: 'Test PC hardware' });
@@ -245,6 +252,7 @@ test('subscription readout sits with hardware and expands for usage windows and 
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     assert.ok(await fableCap.evaluate((label) => label.scrollWidth <= label.clientWidth));
+    assert.deepEqual(await spilling(), []);
     await page.screenshot({ path: path.join(ARTIFACTS, 'subscription-phone.png') });
     sharedCapped = true;
     await panel.getByRole('button', { name: 'Update' }).tap();
@@ -1490,4 +1498,180 @@ test('a chat starts helpers that show above it, in Projects and in the drawer, a
   await list.getByRole('button', { name: 'Stop Hull' }).tap();
   await page.getByText('2 finished').or(page.getByText('1 finished, 1 stopped')).waitFor();
   assert.deepEqual(problems, []);
+});
+
+test('unsent text survives a reload, another chat and a closed sheet, and clears once sent', async () => {
+  const first = ctx.store.createSession({ title: 'Draft one', projectId: 'scratch', agent: 'echo' });
+  const second = ctx.store.createSession({ title: 'Draft two', projectId: 'scratch', agent: 'echo' });
+  for (const s of [first, second]) { ctx.runs.submit(s.id, { text: 'Start' }); await ctx.runs.idle(s.id); }
+  const context = await browser.newContext(TABLET);
+  const page = await context.newPage();
+  try {
+    await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+    const open = (id) => page.goto(`${base}/?view=sketch&session=${id}&replies=1`);
+    const box = page.getByLabel('Follow-up message');
+    await open(first.id);
+    await box.fill('Half a thought');
+    await page.reload();
+    await box.waitFor();
+    assert.equal(await box.inputValue(), 'Half a thought');
+    await page.getByRole('button', { name: 'Sketches' }).click();
+    await page.locator('.session-item', { hasText: 'Draft two' }).click();
+    await page.locator('.session-title', { hasText: 'Draft two' }).waitFor();
+    assert.equal(await box.inputValue(), '');
+    await box.fill('For the other chat');
+    await page.goBack();
+    await page.locator('.session-title', { hasText: 'Draft one' }).waitFor();
+    assert.equal(await box.inputValue(), 'Half a thought');
+    await page.getByRole('button', { name: 'Reply', exact: true }).click();
+    await page.getByText('Echo: Half a thought').waitFor();
+    assert.equal(await box.inputValue(), '');
+
+    // A tap outside the Send sheet closes it. The text is there when it opens again.
+    await page.locator('.send-btn').click();
+    await page.locator('.send-text textarea').fill('Longer instruction');
+    await page.mouse.click(500, 20);
+    await page.locator('.send-text textarea').waitFor({ state: 'detached' });
+    await page.locator('.send-btn').click();
+    assert.equal(await page.locator('.send-text textarea').inputValue(), 'Longer instruction');
+  } finally { await context.close(); }
+});
+
+test('reading back in a chat is not interrupted by new steps', async (t) => {
+  let step, finish;
+  ctx.runs.adapters.slow = { label: 'Slow (test)', adapter: {
+    start: ({ onEvent }) => {
+      step = (text) => onEvent({ type: 'text', text });
+      return { cancel() { finish(); }, done: new Promise((resolve) => { finish = () => resolve({ code: 0 }); }) };
+    },
+  } };
+  t.after(() => delete ctx.runs.adapters.slow);
+  const s = ctx.store.createSession({ title: 'Long chat', projectId: 'scratch', agent: 'echo' });
+  for (let i = 0; i < 6; i += 1) { ctx.runs.submit(s.id, { text: `Message ${i}\n${'line\n'.repeat(12)}` }); await ctx.runs.idle(s.id); }
+  s.agent = 'slow';
+  ctx.store.saveSession({ ...ctx.store.getSession(s.id), agent: 'slow' });
+  ctx.runs.submit(s.id, { text: 'Go' });
+  const context = await browser.newContext(TABLET);
+  const page = await context.newPage();
+  try {
+    await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+    await page.goto(`${base}/?view=sketch&session=${s.id}&replies=1`);
+    await page.locator('.dot.online').waitFor();
+    const thread = page.locator('.thread');
+    const fromBottom = () => thread.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+    await page.locator('.chip-running').waitFor();
+    assert.ok(await fromBottom() < 20, 'opens at the newest turn');
+    step('Step one');
+    await page.locator('.log').getByText('Step one').waitFor();
+    assert.ok(await fromBottom() < 20, 'follows while at the bottom');
+    await thread.evaluate((el) => { el.scrollTop = 0; });
+    await page.waitForTimeout(100);
+    step('Step two');
+    await page.locator('.log').getByText('Step two').waitFor({ state: 'attached' });
+    finish();
+    await page.locator('.chip-running').waitFor({ state: 'detached' });
+    assert.equal(await thread.evaluate((el) => el.scrollTop), 0, 'stays where the reader was');
+  } finally {
+    await context.close();
+    finish();
+    await ctx.runs.idle(s.id);
+  }
+});
+
+test('deleting the open chat moves to another one, and an approval that did not get through can be answered again', async () => {
+  const other = ctx.store.createSession({ title: 'Still here', projectId: 'scratch', agent: 'echo' });
+  const gone = ctx.store.createSession({ title: 'Deleted elsewhere', projectId: 'scratch', agent: 'echo' });
+  const context = await browser.newContext(TABLET);
+  const page = await context.newPage();
+  try {
+    await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+    await page.goto(`${base}/?view=sketch&session=${gone.id}&replies=1`);
+    await page.locator('.session-title', { hasText: 'Deleted elsewhere' }).waitFor();
+    await page.locator('.dot.online').waitFor();
+    const newest = ctx.store.listSessions().find((s) => s.id !== gone.id);
+    const deleted = await fetch(`${base}/api/sessions/${gone.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${ctx.auth.token}` } });
+    assert.equal(deleted.status, 204);
+    await page.locator('.session-title', { hasText: newest.title }).waitFor();
+    assert.ok(page.url().includes(newest.id));
+
+    ctx.runs.submit(other.id, { text: 'Please run it [approval]' });
+    const dialog = page.getByRole('alertdialog', { name: 'Permission request' });
+    await dialog.waitFor();
+    await page.route('**/api/approvals/*', (route) => route.abort());
+    await dialog.getByRole('button', { name: 'Allow', exact: true }).click();
+    await page.locator('.toast').waitFor();
+    await page.unroute('**/api/approvals/*');
+    await dialog.getByRole('button', { name: 'Allow', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+    await ctx.runs.idle(other.id);
+    assert.match(ctx.store.getSession(other.id).turns.at(-1).text, /\(approved\)/);
+  } finally { await context.close(); }
+});
+
+test('a server that is still starting shows a retry message, not the pairing screen', async () => {
+  const context = await browser.newContext(TABLET);
+  const page = await context.newPage();
+  try {
+    await page.route('**/api/auth', (route) => route.abort());
+    await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+    await page.getByText("Can't load Sketchpad from the PC. Trying again").waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'Pair this tablet' }).count(), 0);
+    await page.route('**/api/config', (route) => route.fulfill({ status: 500, json: { error: 'busy' } }));
+    await page.unroute('**/api/auth');
+    await page.getByText('busy').waitFor();
+    await page.unroute('**/api/config');
+    await page.locator('.topbar').waitFor();
+  } finally { await context.close(); }
+});
+
+test('a drawing is saved when the tablet sleeps, and is not overwritten when it fails to load', async () => {
+  const s = ctx.store.createSession({ title: 'Keep my drawing', projectId: 'scratch', agent: 'echo' });
+  const context = await browser.newContext(TABLET);
+  const page = await context.newPage();
+  const ready = async () => {
+    await page.locator('.excalidraw canvas.interactive').waitFor();
+    await page.waitForTimeout(500);
+  };
+  try {
+    await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+    await page.goto(`${base}/?view=sketch&session=${s.id}&replies=0`);
+    await ready();
+    await draw(page, [[350, 300], [420, 360], [480, 280]]);
+    await page.waitForTimeout(200); // let the canvas report the stroke
+    const saved = page.waitForResponse((r) => r.url().endsWith('/scene') && r.request().method() === 'PUT', { timeout: 1000 });
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await saved; // well before the usual 1.5 s delay
+    const before = ctx.store.getScene(s.id).elements.map((e) => e.id);
+    assert.equal(before.length, 1);
+
+    // The PC can be restarting when the chat opens. The canvas must not save over what it never loaded.
+    let fail = true;
+    await page.route('**/scene', (route) => (fail && route.request().method() === 'GET' ? route.abort() : route.continue()));
+    await page.reload();
+    await page.getByText("Can't load this drawing").waitFor();
+    await page.waitForTimeout(2000);
+    assert.deepEqual(ctx.store.getScene(s.id).elements.map((e) => e.id), before, 'still on the PC');
+    fail = false;
+    await ready();
+    await draw(page, [[550, 300], [620, 360]]);
+    await page.waitForTimeout(2000);
+    const after = ctx.store.getScene(s.id).elements.map((e) => e.id);
+    assert.equal(after.length, 2);
+    assert.ok(after.includes(before[0]), 'the first stroke came back');
+
+    // A save that fails is tried again without waiting for another stroke.
+    let refused = 0;
+    await page.route('**/scene', (route) => {
+      if (route.request().method() !== 'PUT' || refused) return route.fallback();
+      refused += 1;
+      return route.abort();
+    });
+    await draw(page, [[700, 300], [760, 360]]);
+    await page.waitForTimeout(4500);
+    assert.equal(refused, 1);
+    assert.equal(ctx.store.getScene(s.id).elements.length, 3);
+  } finally { await context.close(); }
 });
