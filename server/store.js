@@ -80,11 +80,10 @@ export function sessionSummary(s) {
  *   data/sessions/<id>/outbox/<turn>/ where an agent drops images for one reply
  */
 export class Store {
-  #summaries = new Map(); // session id -> { mtimeMs, size, summary }, so listing reads only changed files
-
   constructor(dataDir) {
     this.dataDir = dataDir;
     this.sessionsDir = path.join(dataDir, 'sessions');
+    this.summaries = new Map(); // session id -> { key, summary }
     fs.mkdirSync(this.sessionsDir, { recursive: true });
   }
 
@@ -102,27 +101,31 @@ export class Store {
     return path.join(this.sessionDir(id), 'outbox', turnId);
   }
 
+  /** Summaries of every chat, newest first. Only files that changed since the last call are read again. */
   listSessions() {
-    const out = [];
+    const summaries = new Map();
     for (const name of fs.readdirSync(this.sessionsDir)) {
       if (!isSafeId(name)) continue;
-      const summary = this.#summary(name);
-      if (summary) out.push({ ...summary });
+      const file = path.join(this.sessionsDir, name, 'session.json');
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      if (!stat) continue;
+      const key = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+      let entry = this.summaries.get(name);
+      if (entry?.key !== key) {
+        try {
+          const s = readJson(file, null);
+          if (!s) continue;
+          entry = { key, summary: sessionSummary(s) };
+        } catch (error) {
+          // One damaged or locked file must not hide every other chat, or stop the server starting.
+          console.error(`Could not read ${file}:`, error.message);
+          if (!entry) continue;
+        }
+      }
+      summaries.set(name, entry);
     }
-    return out.sort((a, b) => b.updatedAt - a.updatedAt);
-  }
-
-  #summary(id) {
-    const file = path.join(this.sessionsDir, id, 'session.json');
-    const stat = fs.statSync(file, { throwIfNoEntry: false });
-    if (!stat) return null;
-    const known = this.#summaries.get(id);
-    if (known?.mtimeMs === stat.mtimeMs && known.size === stat.size) return known.summary;
-    const session = readJson(file, null);
-    if (!session) return null;
-    const summary = sessionSummary(session);
-    this.#summaries.set(id, { mtimeMs: stat.mtimeMs, size: stat.size, summary });
-    return summary;
+    this.summaries = summaries;
+    return [...summaries.values()].map(({ summary }) => ({ ...summary })).sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
   createSession({ title, projectId, agent }) {
@@ -151,13 +154,28 @@ export class Store {
 
   saveSession(session, { touch = true } = {}) {
     if (touch) session.updatedAt = Date.now();
-    this.#summaries.delete(session.id);
+    this.summaries.delete(session.id);
     writeJsonAtomic(path.join(this.sessionDir(session.id), 'session.json'), session);
   }
 
+  /**
+   * The chat is gone once session.json is. Agents leave folders in here that this account can't
+   * open (sandboxed test runs do), so remove what we can and leave those rather than failing.
+   */
   deleteSession(id) {
-    this.#summaries.delete(id);
-    fs.rmSync(this.sessionDir(id), { recursive: true, force: true });
+    const dir = this.sessionDir(id);
+    const remove = (target) => fs.rmSync(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 });
+    remove(path.join(dir, 'session.json'));
+    const stuck = [];
+    for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+      try {
+        remove(path.join(dir, name));
+      } catch {
+        stuck.push(name);
+      }
+    }
+    if (stuck.length) console.error(`Deleted chat ${id}, but could not remove these from ${dir}: ${stuck.join(', ')}`);
+    else remove(dir);
   }
 
   /** Save an image buffer into the session's files dir. Returns the file name. */

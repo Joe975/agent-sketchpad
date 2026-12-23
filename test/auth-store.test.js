@@ -61,6 +61,49 @@ test('a malformed cookie from another app on this host is ignored', () => {
   assert.deepEqual(parseCookies(`other=%E0%A4%A; ${COOKIE}=abc%20d`), { other: '%E0%A4%A', [COOKIE]: 'abc d' });
 });
 
+test('listing chats rereads only the ones that changed', (t) => {
+  const store = new Store(tmp());
+  const a = store.createSession({ title: 'A', projectId: 'p', agent: 'claude' });
+  const b = store.createSession({ title: 'B', projectId: 'p', agent: 'claude' });
+  assert.equal(store.listSessions().length, 2);
+  const read = t.mock.method(fs, 'readFileSync');
+  assert.equal(store.listSessions().length, 2);
+  assert.equal(read.mock.callCount(), 0, 'nothing changed');
+  // Another process or a restart may write the file, so the list follows the disk rather than this object.
+  new Store(store.dataDir).saveSession({ ...a, title: 'A renamed' });
+  assert.deepEqual(store.listSessions().map((s) => s.title).sort(), ['A renamed', 'B']);
+  assert.equal(read.mock.callCount(), 1);
+  store.deleteSession(b.id);
+  assert.deepEqual(store.listSessions().map((s) => s.title), ['A renamed']);
+});
+
+test('a damaged chat file does not hide the other chats', (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const store = new Store(tmp());
+  const bad = store.createSession({ title: 'Bad', projectId: 'p', agent: 'claude' });
+  store.createSession({ title: 'Good', projectId: 'p', agent: 'claude' });
+  fs.writeFileSync(path.join(store.sessionDir(bad.id), 'session.json'), '');
+  assert.deepEqual(store.listSessions().map((s) => s.title), ['Good']);
+  assert.ok(logged.mock.callCount() > 0);
+});
+
+test('deleting a chat works even when an agent left a folder that cannot be removed', (t) => {
+  t.mock.method(console, 'error', () => {});
+  const store = new Store(tmp());
+  const s = store.createSession({ title: 'Locked', projectId: 'p', agent: 'codex' });
+  const dir = store.sessionDir(s.id);
+  fs.mkdirSync(path.join(dir, 'pytest-locked'));
+  const rm = fs.rmSync;
+  t.mock.method(fs, 'rmSync', (target, options) => {
+    if (String(target).endsWith('pytest-locked')) throw Object.assign(new Error('no access'), { code: 'EPERM' });
+    return rm(target, options);
+  });
+  store.deleteSession(s.id);
+  assert.deepEqual(store.listSessions(), []);
+  assert.equal(store.getSession(s.id), null);
+  assert.deepEqual(fs.readdirSync(dir), ['pytest-locked'], 'everything else is gone');
+});
+
 test('store keeps sessions, rejects path tricks, collects outbox images', () => {
   const store = new Store(tmp());
   const s = store.createSession({ projectId: 'scratch', agent: 'echo' });
