@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { newId } from './ids.js';
 import { HttpError } from './runs.js';
+import { writeJsonAtomic } from './store.js';
 import { REPEAT_DONE_FILE, MIN_REPEAT_MINUTES, MAX_REPEAT_MINUTES, MAX_REPEAT_SPAN_MS } from '../shared/repeat.js';
 
 const BUSY_RETRY_MS = 60_000;
+const SAVE_RETRY_MS = 1000;
 const KEEP_ENDED_MS = 24 * 60 * 60_000;
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
@@ -27,6 +29,7 @@ export function chatBusy(runs, sessionId) {
 export class Repeats {
   #timers = new Map();
   #enabled = false;
+  #saveRetry = null;
 
   constructor({ runs, file, startChat }) {
     Object.assign(this, { runs, file, startChat });
@@ -112,10 +115,16 @@ export class Repeats {
     if (repeat.endedAt) return;
     const now = Date.now();
     const last = repeat.sessionIds.at(-1);
-    if (last && this.#doneRequested(last)) return this.#end(repeat, 'done');
-    if (now >= repeat.until) return this.#end(repeat, 'finished');
-    if (repeat.nextAt > now) return this.#arm(repeat);
-    if (last && chatBusy(this.runs, last)) return this.#arm(repeat, Math.min(BUSY_RETRY_MS, repeat.until - now));
+    try {
+      if (last && this.#doneRequested(last)) return this.#end(repeat, 'done');
+      if (now >= repeat.until) return this.#end(repeat, 'finished');
+      if (repeat.nextAt > now) return this.#arm(repeat);
+      if (last && chatBusy(this.runs, last)) return this.#arm(repeat, Math.min(BUSY_RETRY_MS, repeat.until - now));
+    } catch (error) {
+      // This runs in a timer, so an unreadable chat file would otherwise stop the server.
+      console.error(`Could not check the last run of repeat ${repeat.id}; retrying:`, error);
+      return this.#arm(repeat, BUSY_RETRY_MS);
+    }
     try {
       this.#launch(repeat);
     } catch (error) {
@@ -131,10 +140,16 @@ export class Repeats {
   #save() {
     const now = Date.now();
     this.items = this.items.filter((r) => !r.endedAt || now - r.endedAt < KEEP_ENDED_MS);
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.items, null, 2) + '\n');
-    fs.renameSync(tmp, this.file);
+    clearTimeout(this.#saveRetry);
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      writeJsonAtomic(this.file, this.items);
+    } catch (error) {
+      // Memory holds the current list, so keep going and write it once the file is free.
+      console.error('Could not save repeating instructions; retrying:', error);
+      this.#saveRetry = setTimeout(() => this.#save(), SAVE_RETRY_MS);
+      this.#saveRetry.unref();
+    }
   }
 }
 

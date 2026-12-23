@@ -268,7 +268,7 @@ export class Runs extends EventEmitter {
   /** savedImage: a sketch already saved in this chat. */
   /** viaLead: the chat that leads this helper wrote it. helperReport: { helpers } when Sketchpad sends a lead its helpers' results. */
   /** schedule: { id, role, note } when Sketchpad starts this turn itself for a scheduled task. readOnly: the agent may look but not change anything, and nobody is asked. */
-  submit(sessionId, { text = '', imageBuffer = null, savedImage = null, attachments = [], savedFiles = null, model = '', effort = '', reviewModelId = null, reviewModelHash, reviewRevision, reviewVideoId = null, reviewVideoRevision, reviewVideoTime = null, checkIn = null, handoffAgent = null, fresh = false, goal = false, repeat = null, main = null, viaMain = false, viaLead = false, helperReport = null, schedule = null, readOnly = false }) {
+  submit(sessionId, { text = '', imageBuffer = null, savedImage = null, attachments = [], savedFiles = null, model = '', effort = '', reviewModelId = null, reviewModelHash, reviewRevision, reviewVideoId = null, reviewVideoRevision, reviewVideoTime = null, checkIn = null, handoffAgent = null, fresh = false, goal = false, repeat = null, main = null, viaMain = false, viaLead = false, helperReport = null, schedule = null, readOnly = false, queueId = null }) {
     const session = this.store.getSession(sessionId);
     if (!session) throw new HttpError(404, 'No such session');
     if (this.isRunning(sessionId)) throw new HttpError(409, 'An agent is already working on this session');
@@ -390,6 +390,7 @@ export class Runs extends EventEmitter {
       const { [key]: _dropped, ...rest } = session.agentSessions;
       session.agentSessions = rest;
     }
+    if (queueId) session.queue = session.queue?.filter((item) => item.id !== queueId);
     delete session.continuation;
     if (checkIn && session.checkIn?.id === checkIn.id) {
       delete session.checkIn;
@@ -570,21 +571,25 @@ export class Runs extends EventEmitter {
     return true;
   }
 
-  /** Called when a run finishes or is stopped. Failed runs keep their queue for the user to review. */
+  /**
+   * Called when a run finishes or is stopped. Failed runs keep their queue for the user to review.
+   * submit() takes the message off the queue in the same save that adds its turn, so a failure
+   * on the way leaves it queued.
+   */
   #startQueued(sessionId) {
-    const session = this.store.getSession(sessionId);
-    const [next, ...rest] = session?.queue ?? [];
-    if (!next) return;
-    session.queue = rest;
-    this.store.saveSession(session, { touch: false });
+    if (this.isRunning(sessionId)) return;
+    let session;
     try {
+      session = this.store.getSession(sessionId);
+      const next = session?.queue?.[0];
+      if (!next) return;
       this.submit(sessionId, { text: next.text, savedImage: next.image, savedFiles: next.files, model: next.model, effort: next.effort, goal: Boolean(next.goal),
-        viaMain: Boolean(next.viaMain), viaLead: Boolean(next.viaLead) });
+        viaMain: Boolean(next.viaMain), viaLead: Boolean(next.viaLead), queueId: next.id });
     } catch (error) {
       console.error(`Could not start queued message for Sketchpad session ${sessionId}:`, error);
-      session.queue = [next, ...rest];
-      this.store.saveSession(session, { touch: false });
-      this.emit('session', session);
+      if (error instanceof HttpError) this.emit('session', session);
+      // Anything else is most likely a locked file. Try again rather than stranding the message.
+      else setTimeout(() => this.#startQueued(sessionId), FINAL_SAVE_RETRY_MS).unref();
     }
   }
 

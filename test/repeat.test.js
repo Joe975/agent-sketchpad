@@ -129,3 +129,24 @@ test('repeat runs tell the agent how to stop the repeat', () => {
   assert.match(prompt, new RegExp(`save ${REPEAT_DONE_FILE} in /out`));
   assert.doesNotMatch(buildPrompt({ text: 'port it', outboxDir: '/out' }), /repeating/);
 });
+
+test('a locked file does not stop the server: the save is retried and the repeat carries on', (t) => {
+  const { make, started, finish, runs, file } = setup(t);
+  t.mock.method(console, 'error', () => {});
+  const repeats = make();
+  repeats.create({ ...base, until: NOW + 120 * MIN });
+  finish('chat1');
+  const load = runs.load;
+  runs.load = () => { throw Object.assign(new Error('chat file locked'), { code: 'EPERM' }); };
+  t.mock.timers.tick(30 * MIN);
+  assert.equal(started.length, 1, 'cannot tell whether run 1 is done yet');
+  runs.load = load;
+
+  const rename = t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('list locked'), { code: 'EPERM' }); });
+  t.mock.timers.tick(MIN);
+  assert.equal(started.length, 2, 'the next run started');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))[0].sessionIds.length, 1, 'not saved yet');
+  rename.mock.restore();
+  t.mock.timers.tick(1000);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8'))[0].sessionIds, ['chat1', 'chat2']);
+});

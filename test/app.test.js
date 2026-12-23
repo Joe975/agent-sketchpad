@@ -606,6 +606,29 @@ test('queued messages wait for the running agent, then send in order; removal wo
   await ctx.runs.idle(s.id);
 });
 
+test('a queued message survives a locked chat file and is sent once the file is free', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const s = ctx.store.createSession({ projectId: 'scratch', agent: 'echo' });
+  ctx.runs.submit(s.id, { text: 'first' });
+  ctx.runs.enqueue(s.id, { text: 'second' });
+  const save = ctx.store.saveSession.bind(ctx.store);
+  let failures = 0;
+  t.mock.method(ctx.store, 'saveSession', (session, options) => {
+    if (session.id === s.id && session.turns.length === 4 && failures === 0) {
+      failures += 1;
+      assert.deepEqual(ctx.store.getSession(s.id).queue.map((item) => item.text), ['second'], 'still queued on disk');
+      throw Object.assign(new Error('locked'), { code: 'EPERM' });
+    }
+    return save(session, options);
+  });
+  const end = Date.now() + 5000;
+  while (Date.now() < end && ctx.store.getSession(s.id).turns.at(-1).text !== 'Echo: second [resumed]') await new Promise((r) => setTimeout(r, 20));
+  assert.equal(failures, 1);
+  const done = ctx.store.getSession(s.id);
+  assert.deepEqual(done.turns.filter((turn) => turn.role === 'user').map((turn) => turn.text), ['first', 'second']);
+  assert.deepEqual(done.queue, []);
+});
+
 test('files are served from a data folder inside a dot-folder', async () => {
   const dataDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sp-dot-')), '.worktrees', 'data');
   const webDist = path.join(dataDir, 'dist');

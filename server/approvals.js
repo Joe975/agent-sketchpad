@@ -153,7 +153,12 @@ export class Approvals extends EventEmitter {
       const projectId = isApp ? null : p.approval.projectId;
       if (!this.#findRule({ projectId, agent }, p.scope)) {
         this.rules.push({ id: newId(), projectId, agent, ...p.scope, createdAt: Date.now() });
-        this.#saveRules();
+        try {
+          this.#saveRules();
+        } catch (error) {
+          // The agent is waiting on this answer. The rule still applies until the server restarts.
+          console.error('Could not save an approval rule:', error);
+        }
       }
     }
     const result = { allow: Boolean(allow), message: message || (allow ? 'Approved on tablet' : 'Denied on tablet') };

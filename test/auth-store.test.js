@@ -183,3 +183,11 @@ test('rule scope uses the command, then the file or address, then the whole tool
   assert.equal(describeScope(ruleScope('browser', {})), 'every browser request');
   assert.equal(describeScope(ruleScope('browser', undefined)), 'every browser request');
 });
+
+test('an approval answer reaches the agent even if its rule cannot be saved', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const approvals = new Approvals({ rulesFile: path.join(tmp(), 'missing-folder', 'rules.json') });
+  const secret = approvals.registerRun({ runId: 'r', agent: 'claude', projectId: 'p' });
+  approvals.once('request', (r) => approvals.resolve(r.id, true, undefined, { always: true }));
+  assert.equal((await approvals.request({ secret, toolName: 'Bash', input: { command: 'npm test' } })).allow, true);
+});
