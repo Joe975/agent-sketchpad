@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveCommand } from '../server/agents/resolve-command.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { commandLine, resolveCommand } from '../server/agents/resolve-command.js';
 
 const NPM_SHIM = `@ECHO off
 GOTO start
@@ -47,7 +51,21 @@ test('a shim that launches a bundled exe runs the exe directly', () => {
 
 test('other batch files run through cmd.exe; unknown commands and other platforms are left alone', () => {
   const fs = fakeFs({ 'C:\\tools\\agy.bat': '@echo off\r\nsomething %*' });
-  assert.deepEqual(resolveCommand('agy', { ...base, ...fs }), { file: 'C:\\Windows\\cmd.exe', args: ['/d', '/s', '/c', 'C:\\tools\\agy.bat'] });
+  assert.deepEqual(resolveCommand('agy', { ...base, ...fs }), { file: 'C:\\Windows\\cmd.exe', args: ['/d', '/s', '/c'], batch: 'C:\\tools\\agy.bat' });
   assert.deepEqual(resolveCommand('missing', { ...base, ...fakeFs({}) }), { file: 'missing', args: [] });
   assert.deepEqual(resolveCommand('codex', { ...base, platform: 'linux', ...fakeFs({}) }), { file: 'codex', args: [] });
+});
+
+test('a batch file gets its arguments unchanged, and none of them run as commands', { skip: process.platform !== 'win32' }, (t) => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sp-batch-')), 'with space & more');
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'print.cjs'), 'console.log(JSON.stringify(process.argv.slice(2)))');
+  // Not the shape npm writes, so it can't be unwrapped.
+  fs.writeFileSync(path.join(dir, 'agent.cmd'), '@echo off\r\ncd /d "%~dp0"\r\nnode print.cjs %*\r\n');
+  const args = ['-p', '--name', 'Sketchpad: a & echo pwned', 'say "hi" & echo pwned', '%PATH% ^ (x) | more > out.txt', 'C:\\dir\\', ''];
+  const run = commandLine(path.join(dir, 'agent.cmd'), args);
+  const { stdout, stderr } = spawnSync(run.file, run.args, { ...run.options, encoding: 'utf8', windowsHide: true });
+  assert.equal(stderr, '');
+  assert.deepEqual(JSON.parse(stdout), args);
 });

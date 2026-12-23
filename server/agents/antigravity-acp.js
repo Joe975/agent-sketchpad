@@ -3,7 +3,7 @@ import readline from 'node:readline';
 import { HELPER_SERVER } from '../helper-tools.js';
 import { killTree } from './proc.js';
 import { summarizeTool } from './summarize.js';
-import { resolveCommand } from './resolve-command.js';
+import { commandLine } from './resolve-command.js';
 
 const CANCELLED = { outcome: 'cancelled' };
 const CLOSE_TIMEOUT_MS = 2000;
@@ -12,8 +12,8 @@ const MAX_READ_ONLY_REFUSALS = 4;
 const REFUSED = 'That request was refused because this session is read-only. Carry on without it, using what you can read, and finish your reply in the form you were asked for.';
 
 export function startAntigravityAcp({ command, prompt, systemContext, cwd, addDirs = [], resumeId, mode, model, effort, readOnly = false, helpers = null, onEvent, requestApproval }) {
-  const run = resolveCommand(command);
-  const child = spawn(run.file, [...run.args, 'acp'], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const run = commandLine(command, ['acp']);
+  const child = spawn(run.file, run.args, { ...run.options, cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map();
   const pendingPermissions = new Set();
   const tools = new Map();

@@ -4,7 +4,7 @@ import readline from 'node:readline';
 import { onlyCommits, powershellScript } from './git-commits.js';
 import { HELPER_SERVER } from '../helper-tools.js';
 import { killTree } from './proc.js';
-import { resolveCommand } from './resolve-command.js';
+import { commandLine } from './resolve-command.js';
 
 const CLOSE_TIMEOUT_MS = 2000;
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -90,8 +90,8 @@ export function fileChangeRequest({ reason, grantRoot } = {}, changes = []) {
 
 /** Run one Codex turn over `codex app-server`, which can pass questions on where `codex exec` refuses them. */
 export function startCodexAppServer({ command, args = ['app-server'], prompt, cwd, addDirs = [], resumeId, imagePath, sandbox = 'workspace-write', model, effort, helpers = null, onEvent, requestApproval }) {
-  const run = resolveCommand(command);
-  const child = spawn(run.file, [...run.args, ...args], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const run = commandLine(command, [...args]);
+  const child = spawn(run.file, run.args, { ...run.options, cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map();
   const questions = new Map(); // request id -> the answer that means "stopped"
   const edits = new Map(); // item id -> changes, until the edit is finished

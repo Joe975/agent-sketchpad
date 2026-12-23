@@ -4,7 +4,7 @@ import { startAntigravityAcp } from './antigravity-acp.js';
 import { createCatalog } from './models.js';
 import { spawnJsonl } from './proc.js';
 import { summarizeTool } from './summarize.js';
-import { resolveCommand } from './resolve-command.js';
+import { commandLine } from './resolve-command.js';
 
 export function buildAntigravityArgs({ resumeId, model, effort, addDirs = [] }) {
   const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
@@ -68,8 +68,8 @@ export function parseAntigravityModels(output) {
 
 function loadModels(command) {
   return new Promise((resolve) => {
-    const run = resolveCommand(command);
-    execFile(run.file, [...run.args, 'models'], { windowsHide: true, timeout: 15_000 }, (error, stdout) => {
+    const run = commandLine(command, ['models']);
+    execFile(run.file, run.args, { ...run.options, windowsHide: true, timeout: 15_000 }, (error, stdout) => {
       resolve(error ? [] : parseAntigravityModels(stdout));
     });
   });

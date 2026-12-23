@@ -8,7 +8,7 @@ const BATCH = ['.cmd', '.bat'];
  * Turn an agent CLI name or path into something spawn() can run without a shell.
  * On Windows, npm installs CLIs as .cmd and .ps1 shims, which spawn() can't start directly.
  * A shim that launches a script or an exe is unwrapped to `node <script>` or the exe;
- * any other batch file runs through cmd.exe. Returns { file, args } where args go before the CLI's own.
+ * any other batch file runs through cmd.exe, as { batch }. Returns { file, args } where args go before the CLI's own.
  * Elsewhere, and when nothing is found, the command is returned unchanged so spawn() reports the error.
  */
 export function resolveCommand(command, {
@@ -44,5 +44,25 @@ export function resolveCommand(command, {
     const file = win.join(win.dirname(found), relative);
     if (exists(file)) return /\.exe$/i.test(file) ? { file, args: [] } : { file: node, args: [file] };
   }
-  return { file: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', found] };
+  return { file: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c'], batch: found };
+}
+
+const CMD_SPECIAL = /[()\][%!^"`<>&|;, *?]/g;
+const caret = (text) => text.replace(CMD_SPECIAL, '^$&');
+
+/** One argument for a batch file: quoted for the CLI, then escaped twice, since cmd.exe reads it again where the file uses %*. */
+function batchArgument(value) {
+  const quoted = `"${String(value).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
+  return caret(caret(quoted));
+}
+
+/**
+ * How to start an agent CLI: { file, args, options } for spawn() or execFile(). Batch files need their own
+ * quoting, or cmd.exe runs parts of an argument, such as a chat title with "&" in it, as commands.
+ */
+export function commandLine(command, args, resolveOptions) {
+  const run = resolveCommand(command, resolveOptions);
+  if (!run.batch) return { file: run.file, args: [...run.args, ...args], options: {} };
+  const line = [caret(run.batch), ...args.map(batchArgument)].join(' ');
+  return { file: run.file, args: [...run.args, `"${line}"`], options: { windowsVerbatimArguments: true } };
 }
