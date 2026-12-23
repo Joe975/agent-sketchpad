@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import https from 'node:https';
 import { checkServerIdentity } from 'node:tls';
@@ -9,7 +10,13 @@ import WebSocket from 'ws';
 import { tabletFixture } from './helpers/tablet-fixture.js';
 
 test('only the pinned tablet can view projects and submit updates over HTTPS and WSS', async (t) => {
+  const webDist = fs.mkdtempSync(path.join(os.tmpdir(), 'sketchpad-dist-'));
+  t.after(() => fs.rmSync(webDist, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(webDist, 'assets'));
+  fs.writeFileSync(path.join(webDist, 'index.html'), '<title>Sketchpad</title>');
+  fs.writeFileSync(path.join(webDist, 'assets', 'index-abc123.js'), 'export {};');
   const ctx = await tabletFixture(t, {
+    webDist,
     hardwareStatus: async () => ({ latest: { cpu: 12, ram: 64, gpu: 0 }, history: [], available: true, fresh: true }),
     subscriptionUsage: async () => [{ id: 'claude', windows: [] }],
     workspaceLeases: async ({ action, minutes } = {}) => {
@@ -50,6 +57,9 @@ test('only the pinned tablet can view projects and submit updates over HTTPS and
   assert.equal(JSON.parse(config.text).subscriptionUsageRefresh, false, 'no refresh command, so no Update button');
   assert.equal((await request('/api/subscription-usage/refresh', { method: 'POST', headers: { origin: ctx.origin } })).status, 404);
   assert.equal(config.headers['cache-control'], 'no-store');
+  assert.equal((await request('/')).headers['cache-control'], 'no-store', 'a new build is picked up on the next open');
+  assert.match((await request('/assets/index-abc123.js')).headers['cache-control'], /immutable/);
+  assert.equal((await request('/assets/index-old.js')).status, 404);
   assert.equal((await request('/api/pair', { method: 'POST', headers: { origin: ctx.origin } })).status, 404);
   assert.equal((await request('/internal/approval', { method: 'POST', headers: { origin: ctx.origin } })).status, 404);
   const internal = `http://127.0.0.1:${ctx.approvalServer.address().port}`;

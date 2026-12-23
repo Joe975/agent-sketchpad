@@ -591,8 +591,13 @@ export function createServer({
 
   // ---- web app ----
   if (fs.existsSync(webDist)) {
-    app.use(express.static(webDist, { index: false, maxAge: '1h', cacheControl: !tablet }));
-    app.get(/^(?!\/api\/|\/internal\/|\/ws$).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html'), { ...SEND_FILE, cacheControl: !tablet }));
+    // Built files carry a content hash in their name, so a browser can keep them: about 4 MB the tablet
+    // would otherwise fetch and compile on every open. A missing one is a 404, not the app page.
+    app.use('/assets', express.static(path.join(webDist, 'assets'), {
+      index: false, fallthrough: false, setHeaders: (res) => res.setHeader('Cache-Control', 'private, max-age=31536000, immutable'),
+    }));
+    app.use(express.static(webDist, { index: false }));
+    app.get(/^(?!\/api\/|\/internal\/|\/ws$).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html'), SEND_FILE));
   }
 
   app.use((err, _req, res, _next) => {
