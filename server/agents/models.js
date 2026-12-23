@@ -46,6 +46,32 @@ export function buildCatalog(models) {
   return [{ id: '', label: 'Default', efforts: all }, ...models];
 }
 
+/**
+ * Keeps an agent's model list current while the server runs for weeks. Asks the CLI again once an
+ * hour, in the background, and retries sooner after a failed read, keeping the last good list.
+ */
+export function createCatalog(load, { now = Date.now, freshMs = 60 * 60_000, retryMs = 60_000 } = {}) {
+  let models = [];
+  let loaded = false;
+  let expiresAt = 0;
+  let pending = null;
+  const refresh = () => {
+    pending ??= Promise.resolve().then(load).catch(() => []).then((found) => {
+      if (found.length) models = found;
+      loaded = true;
+      expiresAt = now() + (found.length ? freshMs : retryMs);
+    }).finally(() => { pending = null; });
+    return pending;
+  };
+  return async () => {
+    if (now() >= expiresAt) {
+      const refreshed = refresh();
+      if (!loaded) await refreshed;
+    }
+    return buildCatalog(models);
+  };
+}
+
 /** Throws a message if model/effort aren't offered for this catalog. '' or null means default. */
 export function checkChoice(catalog, model, effort) {
   const m = catalog.find((x) => x.id === (model || ''));

@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { startAntigravityAcp } from './antigravity-acp.js';
-import { buildCatalog } from './models.js';
+import { createCatalog } from './models.js';
 import { spawnJsonl } from './proc.js';
 import { summarizeTool } from './summarize.js';
 import { resolveCommand } from './resolve-command.js';
@@ -98,15 +98,11 @@ export function projectListing(cwd) {
 
 export function createAntigravityAdapter(cfg) {
   const command = cfg.command || 'agy';
-  let catalogPromise;
   return {
     id: 'antigravity',
     imageMode: 'path',
     canLead: () => cfg.acp !== false,
-    catalog() {
-      catalogPromise ??= (cfg.models ? Promise.resolve(cfg.models) : loadModels(command)).then(buildCatalog);
-      return catalogPromise;
-    },
+    catalog: createCatalog(() => cfg.models ?? loadModels(command)),
     start(options) {
       const { prompt, cwd, addDirs, resumeId, onEvent } = options;
       const model = options.model || cfg.model;

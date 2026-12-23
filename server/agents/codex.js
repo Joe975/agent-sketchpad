@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { startCodexAppServer } from './codex-app-server.js';
 import { spawnJsonl } from './proc.js';
-import { loadCodexModels, buildCatalog } from './models.js';
+import { loadCodexModels, createCatalog } from './models.js';
 
 /** Map one line from `codex exec --json` to normalized events. */
 export function parseCodexLine(obj) {
@@ -59,17 +59,12 @@ export function buildCodexArgs({ resumeId, sandbox = 'workspace-write', model, e
 }
 
 export function createCodexAdapter(cfg) {
-  let catalogPromise = null;
   return {
     id: 'codex',
     imageMode: 'attached',
     // Goal turns run on `codex exec`, which would need the run's secret on its command line.
     canLead: ({ goal }) => cfg.appServer !== false && !goal,
-    // Ask the installed CLI which models it offers; cached after the first call.
-    catalog() {
-      catalogPromise ??= (cfg.models ? Promise.resolve(cfg.models) : loadCodexModels(cfg.command || 'codex')).then(buildCatalog);
-      return catalogPromise;
-    },
+    catalog: createCatalog(() => cfg.models ?? loadCodexModels(cfg.command || 'codex')),
     start({ prompt, systemContext, cwd, addDirs: runDirs = [], resumeId, imagePath, model: pickedModel, effort: pickedEffort, readOnly, helpers, onEvent, requestApproval }) {
       const sandbox = readOnly ? 'read-only' : cfg.sandbox;
       const addDirs = [...runDirs, ...(cfg.writableDirs ?? [])];

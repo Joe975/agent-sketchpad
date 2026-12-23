@@ -5,7 +5,7 @@ import { parseCodexLine, buildCodexArgs, codexMessage } from '../server/agents/c
 import { parseAntigravityLine, buildAntigravityArgs, parseAntigravityModels } from '../server/agents/antigravity.js';
 import { createAdapters } from '../server/agents/index.js';
 import { buildPrompt, goalCommand } from '../server/agents/prompt.js';
-import { parseCodexModels, buildCatalog, checkChoice } from '../server/agents/models.js';
+import { parseCodexModels, buildCatalog, checkChoice, createCatalog } from '../server/agents/models.js';
 
 // Shapes taken from real `claude -p --output-format stream-json --verbose` and `codex exec --json` runs.
 test('claude stream-json maps to normalized events', () => {
@@ -188,4 +188,29 @@ test('a goal turn sends the bare /goal command and moves Sketchpad context out o
   // Codex: the context follows the command in the same message.
   assert.equal(codexMessage('/goal tests pass', 'ctx'), '/goal tests pass\n\nctx');
   assert.equal(codexMessage('hello', null), 'hello');
+});
+
+test('a model list refreshes while the server runs, and a failed read is retried without losing the last list', async () => {
+  let clock = 0;
+  let offered = [];
+  let reads = 0;
+  const model = (id) => ({ id, label: id, efforts: [] });
+  const catalog = createCatalog(async () => { reads += 1; return offered; }, { now: () => clock, freshMs: 1000, retryMs: 100 });
+  const ids = async () => (await catalog()).map((m) => m.id);
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(await ids(), [''], 'the CLI failed at startup');
+  offered = [model('one')];
+  assert.deepEqual(await ids(), ['']);
+  assert.equal(reads, 1, 'not asked again straight away');
+  clock = 100;
+  await ids(); await settle();
+  assert.deepEqual(await ids(), ['', 'one']);
+  offered = [model('one'), model('two')];
+  clock = 1200;
+  await ids(); await settle();
+  assert.deepEqual(await ids(), ['', 'one', 'two']);
+  offered = [];
+  clock = 3000;
+  await ids(); await settle();
+  assert.deepEqual(await ids(), ['', 'one', 'two'], 'keeps the last good list');
 });
