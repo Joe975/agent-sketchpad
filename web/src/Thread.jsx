@@ -132,7 +132,7 @@ function AgentTurn({ turn, sessionId, agentLabel, onOpenImage, onAnnotate, onRev
       {turn.videoFiles?.map((name) => <button key={name} className="btn small" onClick={() => onReviewVideo({ fileName: name, projectId: turn.projectId })}>Review video {name.replace(/-[a-z0-9]+-[a-z0-9]+\.[a-z0-9]+$/i, '')}</button>)}
       {!running && steps.length > 0 && (
         <button className="link" onClick={() => setShowLog((v) => !v)}>
-          {showLog ? 'Hide steps' : `Show ${steps.length} steps`}
+          {showLog ? 'Hide steps' : `Show ${steps.length} step${steps.length === 1 ? '' : 's'}`}
         </button>
       )}
       {canContinue && <Continuation sessionId={sessionId} turn={turn} scheduled={scheduled} />}

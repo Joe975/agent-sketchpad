@@ -307,6 +307,8 @@ input[type=range] { accent-color: var(--accent); }
 .turn { border-radius: var(--radius-lg); padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--line); }
 .turn.user { background: var(--user-bubble); border-color: var(--user-line); align-self: flex-end; max-width: 92%; border-bottom-right-radius: 4px; }
 .user-text { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.user-text:first-child { margin-top: 0; }
+.turn.agent > .link { display: flex; }
 .turn-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .turn-head .who { font-weight: 700; }
 .turn-head .time { color: var(--text-faint); font-size: 0.82rem; margin-right: auto; font-variant-numeric: tabular-nums; }
@@ -464,9 +466,18 @@ section > .attach-picker .attach-chip { flex: none; max-width: 85%; }
 .log-text:not(.full) .md { max-height: 4.2em; overflow: hidden; }
 .log-text .md p { margin: 0 0 0.4em; }
 .panel-context { flex: none; display: flex; align-items: center; gap: 10px; padding: 24px 14px 6px; border-bottom: 1px solid var(--line); color: var(--text-soft); font-size: 0.85rem; }
-.panel-context-meter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.panel-context-meter { flex: 1; min-width: 0; display: flex; align-items: center; column-gap: 8px; flex-wrap: wrap; }
+.panel-context > .btn { flex: none; }
+.context-meter { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.context-bar { display: block; width: 64px; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--line); }
+.context-bar > span { display: block; height: 100%; background: var(--teal); }
+.context-meter.warn .context-bar > span { background: #d9a018; }
+.context-meter.high .context-bar > span { background: #d9534f; }
+.context-meter small { margin: 0; min-width: 2.6em; text-align: right; }
+.panel-context .context-meter { flex: 0 1 auto; min-width: 0; }
+.panel-context .context-meter small { min-width: 0; white-space: nowrap; }
 .chat-ref-button { margin-left: auto; white-space: nowrap; }
-.panel-context .context-bar { width: 96px; }
+.panel-context .context-bar { flex: 0 1 96px; min-width: 16px; }
 @media (max-height: 480px) {
   .panel-context { display: none; }
   /* Keyboard open: one row (message, Goal, Reply) keeps the thread readable. Attach and Model return when it closes. */

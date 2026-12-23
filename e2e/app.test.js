@@ -96,6 +96,15 @@ async function assertReplyFitsViewport(page, { inline = false } = {}) {
   assert.ok(layout.oneRow && (inline ? layout.inline && layout.inputWidth >= 150 : layout.below && layout.fullWidth), JSON.stringify(layout));
 }
 
+/** The context bar is drawn, and its reading stays clear of the buttons beside it. */
+async function assertContextMeterFits(page) {
+  const fit = await page.locator('.panel-context').evaluate((panel) => {
+    const box = (selector) => panel.querySelector(selector).getBoundingClientRect();
+    return { bar: box('.context-bar').width, gap: box('.chat-ref-button').left - box('.context-meter small').right };
+  });
+  assert.ok(fit.bar >= 16 && fit.gap >= 0, JSON.stringify(fit));
+}
+
 test('the hardware widget shows live percentages and expands for history, VRAM, temperature and power', async (t) => {
   let fresh = true;
   const secure = await tabletFixture(t, {
@@ -315,6 +324,7 @@ test('certificate-paired tablet restores projects and conversations through URL 
     const sessionCount = secure.store.listSessions().length;
     assert.equal(await replyButton.isDisabled(), true);
     await reply.fill('Add the measurements');
+    await assertContextMeterFits(page);
     await page.screenshot({ path: path.join(ARTIFACTS, 'conversation-tablet.png') });
     // Simulate a keyboard that shrinks and pans only the visual viewport.
     await page.evaluate(() => {
@@ -634,6 +644,7 @@ test('sketch, send, see reply, annotate it, send revision, approve a tool', asyn
   await page.getByText('Echo (approved): run tests [approval] [resumed] {echo-small high}', { exact: true }).waitFor();
   assert.deepEqual(ctx.store.getSession(sessionId).turns.at(-2).images, []);
   await page.screenshot({ path: path.join(ARTIFACTS, 'final.png') });
+  await assertContextMeterFits(page);
 
   // Controlling an app: a single Allow and no Always allow. Plain HTTP mode saves no rule, so the next reply asks again.
   for (const first of [true, false]) {
