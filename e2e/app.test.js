@@ -100,7 +100,9 @@ async function assertReplyFitsViewport(page, { inline = false } = {}) {
 async function assertContextMeterFits(page) {
   const fit = await page.locator('.panel-context').evaluate((panel) => {
     const box = (selector) => panel.querySelector(selector).getBoundingClientRect();
-    return { bar: box('.context-bar').width, gap: box('.chat-ref-button').left - box('.context-meter small').right };
+    const reading = document.createRange(); // the text itself, which can spill out of its element
+    reading.selectNodeContents(panel.querySelector('.context-meter small'));
+    return { bar: box('.context-bar').width, gap: box('.chat-ref-button').left - reading.getBoundingClientRect().right };
   });
   assert.ok(fit.bar >= 16 && fit.gap >= 0, JSON.stringify(fit));
 }

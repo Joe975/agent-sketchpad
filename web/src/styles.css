@@ -475,7 +475,7 @@ section > .attach-picker .attach-chip { flex: none; max-width: 85%; }
 .context-meter.high .context-bar > span { background: #d9534f; }
 .context-meter small { margin: 0; min-width: 2.6em; text-align: right; }
 .panel-context .context-meter { flex: 0 1 auto; min-width: 0; }
-.panel-context .context-meter small { min-width: 0; white-space: nowrap; }
+.panel-context .context-meter small { flex: none; white-space: nowrap; }
 .chat-ref-button { margin-left: auto; white-space: nowrap; }
 .panel-context .context-bar { flex: 0 1 96px; min-width: 16px; }
 @media (max-height: 480px) {
