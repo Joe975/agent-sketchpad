@@ -1,0 +1,34 @@
+.lease-list { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.lease-list li { padding: 9px 10px; background: var(--surface); border-radius: var(--radius); }
+.lease-heading { display: flex; align-items: baseline; gap: 8px; }
+.lease-heading strong { color: var(--accent); overflow-wrap: anywhere; }
+.lease-mode { color: var(--text-soft); font-size: 0.78rem; }
+.lease-owner { margin-top: 3px; font-size: 0.88rem; font-weight: 600; overflow-wrap: anywhere; }
+.lease-task { margin-top: 2px; color: var(--text-soft); font-size: 0.84rem; }
+.lease-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px 10px; margin: 8px 0 0; }
+.lease-times dt { color: var(--text-soft); font-size: 0.76rem; }
+.lease-times dd { margin: 2px 0 0; font-size: 0.84rem; font-variant-numeric: tabular-nums; }
+
+.claim-pc { margin-top: 10px; }
+.claim-pc[data-claimed=true] { padding: 12px; background: var(--teal-soft); border-radius: var(--radius); }
+.claim-pc h3 { margin: 12px 0 4px; font-size: 0.88rem; }
+.claim-title { font-size: 1rem; }
+.claim-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.claim-work { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 0.86rem; }
+.claim-work li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }
+.claim-owner { color: var(--text-soft); }
+.claim-state { flex: none; color: var(--text-soft); font-weight: 600; }
+.claim-state[data-running=true] { color: var(--warn); }
+
+@media (min-width: 561px) {
+  .header-usage-widgets:has([data-kind=leases]) .usage-widget { flex: auto; }
+  .header-usage-widgets [data-kind=leases] { min-width: 108px; }
+}
+@media (max-width: 560px) {
+  .header-usage-widgets:has([data-kind=leases]) { flex-wrap: wrap; }
+  .header-usage-widgets:has([data-kind=leases]) .usage-widget { flex: 1 0 140px; }
+  .header-usage-widgets [data-kind=leases] .usage-reading { min-width: 64px; }
+}
+
+/* The tablet header has no spare width, so a longer reading fills the space inside this box and never widens it. */
+[data-kind=leases] .usage-reading { flex: 1 1 auto; width: 0; white-space: nowrap; }

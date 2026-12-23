@@ -132,3 +132,7 @@ Tell the person:
 - anything you skipped or that failed.
 
 Remind them that a paired tablet can make agents work in any listed repo. Keep the server on a trusted network.
+
+## Optional shared resources
+
+If the user wants agents to coordinate jobs, follow [the lease setup guide](docs/LEASES.md). Ask which jobs Claim PC may interrupt before enabling it.

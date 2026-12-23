@@ -2,6 +2,8 @@
 
 ## Done
 
+- Optional portable leases and Claim PC. See docs/LEASES.md for configuration, CLI, MCP and agent instructions. Tested on Windows with 117 server and 15 browser tests.
+
 - First public version, split from a private single-user build.
 - Generic config: `userName`, `machineName`, `projectRoots` (empty by default), optional `hardwareMonitorUrl` and `subscriptionUsage`.
 - Built-in CPU and RAM sampler for the hardware widget; GPU needs an external monitor.
@@ -26,7 +28,7 @@
 
 ## Removed from the private build
 
-- Web apps manager and workspace lease readout. Both depended on a private workspace registry.
+- Web apps manager and original lease backend. Both depended on a private workspace registry.
 - Servo and ribbon motion preview for one specific mechanism, and its example models.
 
 ## Next

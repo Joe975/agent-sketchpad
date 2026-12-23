@@ -33,6 +33,7 @@
     }
   },
   "approvalTimeoutSec": 600,
+  "leases": null,
   "hardwareMonitorUrl": null,
   "subscriptionUsage": {
     "snapshot": null,

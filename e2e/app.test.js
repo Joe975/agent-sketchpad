@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 import { createServer } from '../server/app.js';
 import { loadConfig, ROOT } from '../server/config.js';
 import { createEchoAdapter } from '../server/agents/echo.js';
+import { openLeases } from '../server/leases.js';
 import { tabletFixture } from '../test/helpers/tablet-fixture.js';
 
 const ARTIFACTS = path.join(ROOT, 'e2e', 'artifacts');
@@ -143,6 +144,40 @@ test('the hardware widget shows live percentages and expands for history, VRAM, 
     await panel.getByRole('button', { name: 'Close' }).tap();
     await panel.waitFor({ state: 'hidden' });
   } finally {
+    await context.close();
+  }
+});
+
+test('claim PC interrupts a managed resource and leaves protected work alone', async (t) => {
+  const leases = { gpu: true, checkout: false };
+  const secure = await tabletFixture(t, { webDist: WEB_DIST, leases });
+  const ledger = openLeases({ dataDir: secure.file('data'), leases });
+
+  const job = ledger.acquire('gpu', 'agent', 'Render');
+  ledger.acquire('checkout', 'editor', 'Editing');
+  const context = await browser.newContext({
+    ...TABLET, ignoreHTTPSErrors: true,
+    clientCertificates: [{ origin: secure.origin, certPath: secure.file('tablet.pem'), keyPath: secure.file('tablet.key') }],
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(secure.origin);
+    await page.locator('[data-kind=leases] summary').tap();
+    const panel = page.getByRole('region', { name: 'Workspace leases' });
+    const tap = name => panel.getByRole('button', { name, exact: true }).tap();
+    await tap('Claim PC');
+    await panel.locator('.claim-pc').getByText(/Render/).waitFor();
+    assert.equal(await panel.locator('.claim-pc').getByText(/Editing/).count(), 0);
+    await tap('Claim now');
+    await panel.getByText('Lease revoked').waitFor();
+    assert.equal(ledger.heartbeat(job.token).stop, true);
+    assert.equal(ledger.status().leases[0].resource, 'checkout');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'claim.png') });
+    await tap('Release');
+    await panel.getByText('Claim PC', { exact: true }).waitFor();
+    assert.equal(ledger.status().claim, null);
+  } finally {
+    ledger.close();
     await context.close();
   }
 });

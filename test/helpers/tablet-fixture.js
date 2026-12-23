@@ -11,7 +11,7 @@ import { loadConfig } from '../../server/config.js';
 export async function tabletFixture(t, options = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sketchpad-tls-'));
   const file = (name) => path.join(temp, name);
-  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const clean = () => fs.rmSync(temp, { recursive: true, force: true });
   const openssl = findOpenSsl();
   const run = (...args) => execFileSync(openssl, args, { cwd: temp, stdio: 'pipe', windowsHide: true });
   fs.writeFileSync(file('ca.conf'), [
@@ -50,6 +50,7 @@ export async function tabletFixture(t, options = {}) {
   await new Promise((resolve) => reserve.close(resolve));
   const origin = `https://127.0.0.1:${port}`;
   const config = loadConfig({ file: null, overrides: {
+    leases: options.leases,
     dataDir: file('data'),
     projectRoots: [],
     extraProjects: [{ name: 'demo', dir: project }],
@@ -68,6 +69,7 @@ export async function tabletFixture(t, options = {}) {
   t.after(async () => {
     ctx.server.closeAllConnections();
     await new Promise((resolve) => ctx.shutdown(resolve));
+    clean();
   });
   return { ...ctx, origin, file, project };
 }

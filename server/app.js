@@ -16,6 +16,7 @@ import { ROOT } from './config.js';
 import { Models } from './models.js';
 import { createTabletTls } from './tablet-tls.js';
 import { projectView } from './project-view.js';
+import { openLeases } from './leases.js';
 import { createHardwareStatus } from './hardware-status.js';
 import { createSubscriptionUsage } from './subscription-usage.js';
 
@@ -84,6 +85,7 @@ export function createServer({
   subscriptionUsage = config.subscriptionUsage?.snapshot ? createSubscriptionUsage(config.subscriptionUsage) : null,
 }) {
   const tablet = config.tabletTls == null ? null : createTabletTls(config.tabletTls);
+  const ledger = tablet && config.leases ? openLeases(config) : null;
   const store = new Store(config.dataDir);
   const models = new Models(config, store);
   const auth = tablet ? null : new Auth(config.dataDir);
@@ -204,6 +206,7 @@ export function createServer({
       projectControl: Boolean(tablet),
       userName: config.userName,
       machineName: config.machineName,
+      leases: Boolean(ledger),
       subscriptionUsage: Boolean(tablet && subscriptionUsage),
       subscriptionUsageRefresh: Boolean(tablet && subscriptionUsage?.canRefresh),
       projects: listProjects(config).map(({ id, name }) => ({ id, name })),
@@ -214,6 +217,16 @@ export function createServer({
   app.get('/api/hardware', async (_req, res) => res.json(await hardwareStatus()));
 
   if (tablet) {
+    if (ledger) {
+      app.get('/api/leases', (_req, res) => res.json(ledger.status()));
+      app.post('/api/pc-claim/:action', (req, res) => {
+        try {
+          res.json(ledger.control(req.params.action, req.body));
+        } catch (error) {
+          throw new HttpError(409, error.message);
+        }
+      });
+    }
     if (subscriptionUsage) {
       app.get('/api/subscription-usage', async (_req, res) => res.json(await subscriptionUsage()));
       app.post('/api/subscription-usage/refresh', async (_req, res) => {
@@ -504,6 +517,7 @@ export function createServer({
   });
   server.on('close', () => {
     stopActivity();
+    ledger?.close();
     if (tablet && approvalServer.listening) approvalServer.close();
   });
 

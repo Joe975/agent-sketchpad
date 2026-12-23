@@ -3,6 +3,7 @@ import { api, setUnauthorizedHandler, fileUrl } from './api.js';
 import { useLive } from './live.js';
 import Canvas from './Canvas.jsx';
 import Thread from './Thread.jsx';
+import WorkspaceLeases from './WorkspaceLeases.jsx';
 import HardwareUsage from './HardwareUsage.jsx';
 import SubscriptionUsage from './SubscriptionUsage.jsx';
 import AgentOptions, { hasOptions, readChoices, rememberChoice, resolveChoice } from './AgentOptions.jsx';
@@ -468,6 +469,7 @@ export default function App() {
         {showSession ? <span className="session-title">{session.title}</span> : <span className="project-app-title">Sketchpad</span>}
         <div className="header-usage-widgets">
           <HardwareUsage machineName={config.machineName} />
+          {config.leases && <WorkspaceLeases />}
           {config.subscriptionUsage && <SubscriptionUsage canRefresh={config.subscriptionUsageRefresh} />}
         </div>
         <button className="icon-btn theme-btn" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Light theme' : 'Dark theme'} title={theme === 'dark' ? 'Light theme' : 'Dark theme'}>

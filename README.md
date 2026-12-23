@@ -14,6 +14,10 @@ It checks what's installed and asks which agents you use and where your projects
 
 You need Windows 10 or 11, Node.js 22 or later, Git for Windows, and at least one signed-in agent CLI: [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex) or Antigravity (`agy`).
 
+## Share resources with agents
+
+[Set up leases and Claim PC](docs/LEASES.md) to coordinate jobs across agents and take the PC back from your tablet. Optional, off by default.
+
 ## Start it
 
 ```powershell
