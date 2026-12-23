@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { newId } from './ids.js';
-import { summarizeTool } from './agents/summarize.js';
+import { describeRequest } from './agents/summarize.js';
 import { writeJsonAtomic } from './store.js';
 
 const COMMAND_KEYS = ['CommandLine', 'command', 'cmd'];
@@ -123,7 +123,7 @@ export class Approvals extends EventEmitter {
       id: newId(),
       ...meta,
       toolName,
-      detail: detail ?? summarizeTool(toolName, input, 400),
+      detail: detail ?? describeRequest(input),
       input,
       always: scope && !app ? describeScope(scope) : null,
       alwaysLabel: scope?.kind === 'commits' ? 'Always allow Git commits' : null,

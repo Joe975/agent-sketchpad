@@ -4,6 +4,7 @@
 // and holds the request open until the user taps Allow or Deny.
 //
 // Env: SKETCHPAD_APPROVAL_URL, SKETCHPAD_APPROVAL_SECRET
+import http from 'node:http';
 import { serveMcp } from './mcp-stdio.js';
 
 const URL_ = process.env.SKETCHPAD_APPROVAL_URL;
@@ -23,15 +24,25 @@ const TOOL = {
   },
 };
 
+/** POST and wait as long as the server holds the request. fetch() gives up after five minutes without a reply. */
+function post(url, body) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, { method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
+      let text = '';
+      res.setEncoding('utf8').on('data', (chunk) => { text += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, text }));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify(body));
+  });
+}
+
 async function decide({ tool_name, input }, { url = URL_, secret = SECRET } = {}) {
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ secret, tool_name, input }),
-    });
-    if (!res.ok) return { behavior: 'deny', message: `Sketchpad approval failed: HTTP ${res.status}` };
-    return await res.json();
+    const { status, text } = await post(url, { secret, tool_name, input });
+    if (status !== 200) return { behavior: 'deny', message: `Sketchpad approval failed: HTTP ${status}` };
+    return JSON.parse(text);
   } catch (err) {
     return { behavior: 'deny', message: `Sketchpad unreachable: ${err.message}` };
   }

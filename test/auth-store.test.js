@@ -6,6 +6,7 @@ import path from 'node:path';
 import { Auth, parseCookies, COOKIE, isLocalBrowser } from '../server/auth.js';
 import { Store } from '../server/store.js';
 import { Approvals, ruleScope, describeScope } from '../server/approvals.js';
+import { describeRequest } from '../server/agents/summarize.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sp-test-'));
 
@@ -233,4 +234,13 @@ test('an approval answer reaches the agent even if its rule cannot be saved', as
   const secret = approvals.registerRun({ runId: 'r', agent: 'claude', projectId: 'p' });
   approvals.once('request', (r) => approvals.resolve(r.id, true, undefined, { always: true }));
   assert.equal((await approvals.request({ secret, toolName: 'Bash', input: { command: 'npm test' } })).allow, true);
+});
+
+test('an approval shows the whole command, and what an edit would change', () => {
+  const command = `echo ${'a'.repeat(900)}\nrm -rf build`;
+  assert.equal(describeRequest({ command }), command);
+  assert.equal(describeRequest({ command: 'npm test', description: 'Run tests' }), 'npm test\n\ndescription: Run tests');
+  assert.equal(describeRequest({ file_path: 'C:/a.js', old_string: 'one\ntwo', new_string: '' }),
+    'C:/a.js\n\nold_string:\none\ntwo\n\nnew_string: ');
+  assert.match(describeRequest({ command: 'x'.repeat(30_000) }), /\[10000 more characters not shown\]$/);
 });
