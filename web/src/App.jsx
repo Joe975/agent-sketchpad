@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, setUnauthorizedHandler, fileUrl } from './api.js';
+import { readDraft, writeDraft } from './drafts.js';
 import { useLive } from './live.js';
 import Canvas from './Canvas.jsx';
 import Thread from './Thread.jsx';
@@ -24,6 +25,7 @@ import { openQuestions } from '../../shared/schedule.js';
 
 const LS_SESSION = 'sketchpad.session';
 const LS_DEFAULTS = 'sketchpad.defaults';
+const CONNECT_RETRY_MS = 2000;
 const Models = lazy(() => import('./Models.jsx'));
 const Videos = lazy(() => import('./Videos.jsx'));
 const REVIEW_VIEWS = new Set(['models', 'videos']);
@@ -54,8 +56,11 @@ export default function App() {
   const [sendPreview, setSendPreview] = useState(undefined); // undefined = sheet closed
   const [handoffTarget, setHandoffTarget] = useState(null);
   const [sending, setSending] = useState(false);
-  const [replyDraft, setReplyDraft] = useState(null);
+  const [replyDrafts, setReplyDrafts] = useState({}); // chat id -> { text, files, goal, choice, choiceKey }
+  const [connectError, setConnectError] = useState(null);
   const [viewer, setViewer] = useState(null);
+  const [deletedId, setDeletedId] = useState(null);
+  const leaving = useRef(null);
   const [toast, setToast] = useState(null);
   const [uploadProgress, setUploadProgress] = useState(null);
   const [theme, setTheme] = useState(readTheme);
@@ -130,7 +135,14 @@ export default function App() {
 
   useEffect(() => {
     setUnauthorizedHandler(() => setAuthed(false));
-    api('/api/auth').then((r) => setAuthed(r.authed), () => setAuthed(false));
+    // A failed check says nothing about pairing: the server may be restarting. Keep trying.
+    let timer;
+    const check = () => api('/api/auth').then((r) => { setConnectError(null); setAuthed(r.authed); }, (error) => {
+      setConnectError(error.message);
+      timer = setTimeout(check, CONNECT_RETRY_MS);
+    });
+    check();
+    return () => clearTimeout(timer);
   }, []);
 
   const refreshSessions = useCallback(() => api('/api/sessions').then(setSessions), []);
@@ -219,10 +231,12 @@ export default function App() {
     await openSession(s.id, destination, 'replace');
   }, [createSession, flash, openMain, openSession]);
 
-  // Initial load once paired.
+  // Initial load once paired. Until a chat is open there is nothing to use, so a failure retries.
   useEffect(() => {
-    if (!authed) return;
-    (async () => {
+    if (!authed) return undefined;
+    let timer;
+    let stopped = false;
+    const load = () => (async () => {
       const [cfg, list, pendingApprovals] = await Promise.all([
         api('/api/config'), api('/api/sessions'), api('/api/approvals'),
       ]);
@@ -230,7 +244,15 @@ export default function App() {
       setSessions(list);
       setApprovals(pendingApprovals);
       if (cfg.agents.length) await restorePage(cfg, list);
-    })().catch((err) => flash(err.message));
+      setConnectError(null);
+    })().catch((err) => {
+      if (stopped) return;
+      if (sessionRef.current) { flash(err.message); return; }
+      setConnectError(err.message);
+      timer = setTimeout(load, CONNECT_RETRY_MS);
+    });
+    load();
+    return () => { stopped = true; clearTimeout(timer); };
   }, [authed, flash, restorePage]);
 
   useEffect(() => {
@@ -289,6 +311,7 @@ export default function App() {
         setSchedules(msg.schedules);
       } else if (msg.type === 'session.deleted') {
         setSessions((list) => list.filter((x) => x.id !== msg.sessionId));
+        setDeletedId(msg.sessionId);
       }
     },
     [],
@@ -303,6 +326,17 @@ export default function App() {
       api(`/api/sessions/${current.id}`).then((s) => setSession((active) => active === current ? s : active), () => {});
     }
   }, [config, refreshSchedules, refreshSessions]);
+
+  // The open chat was deleted, here or on another device. Move to the newest one left.
+  useEffect(() => {
+    // Both the delete request and the WebSocket report it; move once.
+    if (!deletedId || session?.id !== deletedId || !config || leaving.current === deletedId) return;
+    leaving.current = deletedId;
+    (async () => {
+      const next = chats.find((s) => s.id !== deletedId) ?? await createSession(config);
+      await openSession(next.id, page, 'replace');
+    })().catch((error) => flash(error.message));
+  }, [deletedId, session?.id, config, chats, page, createSession, openSession, flash]);
 
   const liveStatus = useLive({ enabled: Boolean(authed), onMessage, onOpen });
 
@@ -385,6 +419,7 @@ export default function App() {
         }),
       });
       rememberChoice(session.agent, { model, effort });
+      writeDraft(`send:${session.id}`, '');
       if (startedAt === navigation.current) showPage({ ...page, threadOpen: true }, sessionRef.current, 'replace');
     } catch (err) {
       flash(err.message);
@@ -434,6 +469,7 @@ export default function App() {
       await api(`/api/approvals/${id}`, { method: 'POST', body: { allow, always } });
     } catch (err) {
       flash(err.message);
+      if (err.status !== 404) return; // the agent is still waiting, so keep the request on screen
     }
     setApprovals((a) => a.filter((x) => x.id !== id));
   };
@@ -472,23 +508,29 @@ export default function App() {
     }
   };
 
-  if (authed === null) return <div className="loading">Loading…</div>;
+  const loading = <div className="loading" role="status">{connectError ? <div className="connect-error">
+    <p>Can't load Sketchpad from the PC. Trying again…</p><p className="muted">{connectError}</p></div> : 'Loading…'}</div>;
+  if (authed === null) return loading;
   if (!authed) return <PairScreen onPaired={() => setAuthed(true)} />;
-  if (!config) return <div className="loading">Loading…</div>;
+  if (!config) return loading;
   if (!config.agents.length) return <div className="loading">No agents are enabled in sketchpad.config.json.</div>;
-  if (!session) return <div className="loading">Loading…</div>;
+  if (!session) return loading;
 
   const running = session.running ?? session.turns.at(-1)?.status === 'running';
   const agentModels = config.agents.find((agent) => agent.id === session.agent)?.models ?? [];
   const replyKey = `${session.id}:${session.projectId}:${session.agent}`;
-  const reply = replyDraft?.key === replyKey ? replyDraft : null;
-  const replyText = reply?.text ?? '';
+  const replyDraftId = `reply:${session.id}`;
+  const reply = replyDrafts[session.id];
+  const replyText = reply?.text ?? readDraft(replyDraftId);
   const replyFiles = reply?.files ?? [];
   const replyGoal = Boolean(reply?.goal);
   const canReply = replyGoal ? Boolean(replyText.trim()) : Boolean(replyText.trim() || replyFiles.length);
   const previous = session.turns.findLast((turn) => turn.agent === session.agent && turn.projectId === session.projectId);
-  const replyChoice = resolveChoice(agentModels, reply?.choice ?? previous);
-  const updateReply = (changes) => setReplyDraft({ ...reply, key: replyKey, ...changes });
+  const replyChoice = resolveChoice(agentModels, (reply?.choiceKey === replyKey && reply.choice) || previous);
+  const updateReply = (changes) => {
+    if (changes.text !== undefined) writeDraft(replyDraftId, changes.text);
+    setReplyDrafts((drafts) => ({ ...drafts, [session.id]: { ...drafts[session.id], ...changes } }));
+  };
   const sendReply = async (event) => {
     event.preventDefault();
     if (!canReply || sending) return;
@@ -497,7 +539,9 @@ export default function App() {
       const body = { text: replyText.trim(), ...replyChoice, goal: replyGoal || undefined, attachments: await readAttachments(replyFiles, setUploadProgress) };
       if (running || session.queue?.length) await api(`/api/sessions/${session.id}/queue`, { method: 'POST', body });
       else await submitTurn(body);
-      setReplyDraft((draft) => draft === replyDraft ? null : draft);
+      // The box is read-only while sending, so this is what was sent.
+      writeDraft(replyDraftId, '');
+      setReplyDrafts(({ [session.id]: _sent, ...drafts }) => drafts);
     } catch (err) {
       flash(err.message);
     } finally {
@@ -695,7 +739,7 @@ export default function App() {
                     <summary className="btn small" aria-label="Model and effort" title="Model and effort">Model</summary>
                     <div className="reply-option-panel">
                       <AgentOptions models={agentModels} choice={replyChoice} disabled={sending}
-                        onChange={(choice) => updateReply({ choice })} />
+                        onChange={(choice) => updateReply({ choice, choiceKey: replyKey })} />
                     </div>
                   </details>
                 )}
@@ -715,6 +759,7 @@ export default function App() {
 
       {sendPreview !== undefined && (
         <SendSheet
+          draftId={`send:${session.id}`}
           preview={REVIEW_VIEWS.has(view) ? sendPreview : canvasEmpty ? null : sendPreview}
           reviewAttachment={reviewAttachment}
           agentLabel={agentLabels[session.agent] ?? session.agent}
@@ -744,11 +789,13 @@ export default function App() {
           }}
           onDelete={async (s) => {
             if (!window.confirm(`Delete "${s.title}" and its history?`)) return;
-            await api(`/api/sessions/${s.id}`, { method: 'DELETE' });
-            const rest = chats.filter((x) => x.id !== s.id);
-            setSessions((list) => list.filter((x) => x.id !== s.id));
-            const replacement = rest[0] ?? await createSession(config);
-            await openSession(replacement.id, page, 'replace');
+            try {
+              await api(`/api/sessions/${s.id}`, { method: 'DELETE' });
+              setSessions((list) => list.filter((x) => x.id !== s.id));
+              setDeletedId(s.id);
+            } catch (error) {
+              flash(error.message);
+            }
           }}
           onClose={() => setDrawerOpen(false)}
         />

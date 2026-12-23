@@ -81,6 +81,7 @@ code { background: var(--code-bg); padding: 1px 5px; border-radius: 5px; font-fa
 ::selection { background: var(--accent-soft); }
 * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 
+.connect-error { text-align: center; padding: 0 20px; }
 .loading { display: grid; place-items: center; height: 100%; font-size: 1.05rem; color: var(--text-soft); }
 .muted { color: var(--text-soft); font-weight: normal; }
 .error { color: var(--bad); }

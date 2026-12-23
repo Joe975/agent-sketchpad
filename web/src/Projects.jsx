@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
+import { readDraft, writeDraft } from './drafts.js';
 import { markdown } from './safe-markdown.js';
 import AgentOptions, { readChoices, rememberChoice, resolveChoice } from './AgentOptions.jsx';
 import { readFavorites, writeFavorites, toggleFavorite, sortFavoritesFirst } from './favorites.js';
@@ -194,7 +195,8 @@ function ProjectDetail({ project, agents, agentLabels, sessions, schedules, onOp
   const [docName, setDocName] = useState('');
   const [agent, setAgent] = useState(agents[0]?.id ?? '');
   const [choices, setChoices] = useState(readChoices);
-  const [instruction, setInstruction] = useState('');
+  const draftId = `project:${project.id}`;
+  const [instruction, setInstruction] = useState(() => readDraft(draftId));
   const [files, setFiles] = useState([]);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
@@ -276,6 +278,7 @@ function ProjectDetail({ project, agents, agentLabels, sessions, schedules, onOp
       }
       rememberChoice(agent, choice);
       setInstruction('');
+      writeDraft(draftId, '');
       setFiles([]);
       onStarted();
       await onOpenRun(sessionId);
@@ -351,7 +354,7 @@ function ProjectDetail({ project, agents, agentLabels, sessions, schedules, onOp
       <form className="project-update" onSubmit={submit}>
         <h3>Give an instruction</h3>
         <label htmlFor="project-instruction">What should the agent do in {project.name}?</label>
-        <textarea id="project-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)}
+        <textarea id="project-instruction" value={instruction} onChange={(event) => { setInstruction(event.target.value); writeDraft(draftId, event.target.value); }}
           onPaste={pasteFilesHandler(files, setFiles, sending)} rows="4" maxLength={8000} />
         <AttachPicker files={files} onChange={setFiles} disabled={sending} progress={uploadProgress} />
         <div className="project-send">

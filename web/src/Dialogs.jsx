@@ -1,6 +1,7 @@
 import { groupByLead } from '../../shared/helpers.js';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
+import { readDraft, writeDraft } from './drafts.js';
 import AttachPicker, { pasteFilesHandler } from './Attachments.jsx';
 import AgentOptions, { readChoices, resolveChoice } from './AgentOptions.jsx';
 import { IconClose, IconPen, IconPlus, IconSend, IconExpand } from './icons.jsx';
@@ -8,8 +9,9 @@ import { IconClose, IconPen, IconPlus, IconSend, IconExpand } from './icons.jsx'
 const QUICK = ['Build this', 'What do you think?', 'Fix what I marked', 'Explain this'];
 
 /** Bottom sheet: optional instruction, then send the sketch. */
-export function SendSheet({ preview, reviewAttachment, agentLabel, projectName, models = [], initialChoice = {}, busy, uploadProgress, onSend, onClose }) {
-  const [text, setText] = useState('');
+export function SendSheet({ draftId, preview, reviewAttachment, agentLabel, projectName, models = [], initialChoice = {}, busy, uploadProgress, onSend, onClose }) {
+  const [text, setText] = useState(() => readDraft(draftId));
+  const changeText = (value) => { setText(value); writeDraft(draftId, value); };
   const [includeSketch, setIncludeSketch] = useState(Boolean(preview));
   const [includeModel, setIncludeModel] = useState(Boolean(reviewAttachment));
   const [picked, setPicked] = useState(initialChoice);
@@ -45,7 +47,7 @@ export function SendSheet({ preview, reviewAttachment, agentLabel, projectName, 
             <textarea
               autoFocus
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => changeText(e.target.value)}
               onPaste={pasteFilesHandler(files, setFiles, busy)}
               placeholder={goal ? 'Describe when the work is done. The agent keeps going until it is.' : 'What should the agent do? (optional with a sketch)'}
               rows={4}
@@ -54,7 +56,7 @@ export function SendSheet({ preview, reviewAttachment, agentLabel, projectName, 
             <AgentOptions models={models} choice={choice} onChange={setPicked} disabled={busy} />
             <div className="chips">
               {QUICK.map((q) => (
-                <button key={q} className="chip-btn" onClick={() => setText((t) => (t ? `${t} ${q}` : q))}>
+                <button key={q} className="chip-btn" onClick={() => changeText(text ? `${text} ${q}` : q)}>
                   {q}
                 </button>
               ))}
@@ -204,6 +206,7 @@ export function ApprovalModal({ approval, agentLabel, sessionTitle, count, onAns
   const answer = async (allow, always = false) => {
     setBusy(true);
     await onAnswer(approval.id, allow, always);
+    setBusy(false); // still here if the answer didn't get through
   };
   return (
     <div className="overlay approval-overlay">
