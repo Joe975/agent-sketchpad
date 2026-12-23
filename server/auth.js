@@ -56,7 +56,7 @@ export function parseCookies(header = '') {
 
 /**
  * One long-lived device token, stored in data/auth.json. A tablet gets it as a
- * cookie by entering a 6-digit PIN shown on the PC (or by opening the pairing URL).
+ * cookie by entering a 6-digit PIN shown on the PC.
  * The PIN lives in the same file so `npm run pin` can issue one to a running server.
  */
 export class Auth {

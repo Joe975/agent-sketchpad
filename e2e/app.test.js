@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { createServer } from '../server/app.js';
+import { COOKIE } from '../server/auth.js';
 import { loadConfig, ROOT } from '../server/config.js';
 import { createEchoAdapter } from '../server/agents/echo.js';
 import { openLeases } from '../server/leases.js';
@@ -67,6 +68,12 @@ after(async () => {
   await browser?.close();
   await new Promise((r) => ctx.server.close(r));
 });
+
+/** Open the app as a device that paired earlier. */
+async function openPaired(page) {
+  await page.context().addCookies([{ name: COOKIE, value: ctx.auth.token, url: base }]);
+  await page.goto(base);
+}
 
 const TABLET = { viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: false };
 
@@ -591,7 +598,7 @@ test('sketch, send, see reply, annotate it, send revision, approve a tool', asyn
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.locator('.excalidraw canvas.interactive').waitFor();
   await page.waitForTimeout(500);
 
@@ -690,7 +697,7 @@ test('sketch, send, see reply, annotate it, send revision, approve a tool', asyn
 test('portrait phone-size layout still works', async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const page = await context.newPage();
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.locator('.excalidraw canvas.interactive').waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.getByRole('button', { name: 'Replies' }).click();
@@ -705,7 +712,7 @@ test('on a wide screen Replies spans the full width and leaves the sketch its fu
   await ctx.runs.idle(session.id);
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true });
   const page = await context.newPage();
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.locator('.excalidraw canvas.interactive').waitFor();
   await page.goto(`${base}/?view=sketch&session=${session.id}&replies=1`);
   const box = (selector) => page.locator(selector).boundingBox();
@@ -744,7 +751,7 @@ test('Replies docks at a side when dragged there, resizes, and goes back to the 
   await ctx.runs.idle(session.id);
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true });
   const page = await context.newPage();
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.locator('.excalidraw canvas.interactive').waitFor();
   await page.goto(`${base}/?view=sketch&session=${session.id}&replies=1`);
   await page.locator('.turn.agent').waitFor();
@@ -854,7 +861,7 @@ test('handoff changes the harness and model in the same chat on tablet and phone
   const context = await browser.newContext(TABLET);
   t.after(() => context.close());
   const page = await context.newPage();
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.goto(`${base}/?view=sketch&session=${session.id}&replies=1`);
   // Force the plain-HTTP path the tablet takes: no clipboard API.
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
@@ -920,7 +927,7 @@ test('a tablet can schedule and cancel a usage-limit continuation', async (t) =>
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, timezoneId: 'UTC' });
   t.after(() => context.close());
   const page = await context.newPage();
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.goto(`${base}/?view=sketch&session=${session.id}&replies=1`);
   const open = page.getByRole('button', { name: 'Schedule continue', exact: true });
   await open.tap();
@@ -944,7 +951,7 @@ test('a tablet can schedule and cancel a usage-limit continuation', async (t) =>
 test('dark theme by default, light theme persists after reload', async () => {
   const context = await browser.newContext(TABLET);
   const page = await context.newPage();
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.locator('.excalidraw canvas.interactive').waitFor();
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
   assert.equal(await theme(), 'dark');
@@ -970,7 +977,7 @@ test('the example assembly supports pins, capture, agent feedback and saved note
   const fresh = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Phone stand review' });
   await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), fresh.id);
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.locator('.topbar').waitFor();
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   await page.getByRole('button', { name: /Phone stand.*Open example/ }).click();
@@ -1022,7 +1029,7 @@ test('model controls fit a 390px phone and support touch orbit without adding pi
   const page = await context.newPage();
   const fresh = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Phone stand on phone' });
   await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), fresh.id);
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   await page.getByRole('button', { name: /Phone stand.*Open example/ }).click();
   await page.waitForFunction(() => !document.querySelector('.model-tools button:nth-child(2)')?.disabled);
@@ -1057,7 +1064,7 @@ test('Check in now sends a booked check-in straight away', async (t) => {
   const context = await browser.newContext(TABLET);
   t.after(() => context.close());
   const page = await context.newPage();
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.goto(`${base}/?view=sketch&session=${session.id}&replies=1`);
   await page.locator('.check-in', { hasText: 'Check the render' }).waitFor();
   await page.locator('.check-in', { hasText: `Agent checks back when process ${process.pid} exits, agent.jsonl contains DONE or agent.jsonl goes 20 min without changes, by` }).waitFor();
@@ -1076,7 +1083,7 @@ test('a textured, animated GLB plays, pauses and keeps the pose a pin was placed
   page.on('pageerror', (e) => errors.push(e.message));
   const fresh = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Crate review' });
   await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), fresh.id);
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   await page.locator('.model-file-list button', { hasText: 'assets/crate.glb' }).click();
   await page.waitForFunction(() => !document.querySelector('.model-tools button:nth-child(2)')?.disabled);
@@ -1130,7 +1137,7 @@ test('a project video plays, takes a range note with a marked spot and a still, 
   page.on('pageerror', (e) => errors.push(e.message));
   const fresh = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Walk review' });
   await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), fresh.id);
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.getByRole('button', { name: 'Videos', exact: true }).click();
   await page.locator('.model-file-list button', { hasText: 'footage/walk.webm' }).click();
   const play = page.getByRole('button', { name: 'Play', exact: true });
@@ -1209,7 +1216,7 @@ test('a clip uploaded from the tablet opens in Videos', async () => {
   page.on('pageerror', (e) => errors.push(e.message));
   const fresh = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Upload review' });
   await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), fresh.id);
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.getByRole('button', { name: 'Videos', exact: true }).click();
   await page.getByLabel('Upload a video file').setInputFiles(path.join(ROOT, 'test', 'fixtures', 'clip.webm'));
   await page.locator('.video-stage .model-caption', { hasText: /^clip-/ }).waitFor();
@@ -1227,7 +1234,7 @@ test('the camera button takes a photo or picks from the gallery, for messages an
   page.on('pageerror', (e) => errors.push(e.message));
   const session = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Photo test' });
   await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), session.id);
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.locator('.excalidraw canvas.interactive').waitFor();
   const photo = { name: 'image.jpg', mimeType: 'image/jpeg', buffer: await page.screenshot({ type: 'jpeg' }) };
 
@@ -1292,7 +1299,7 @@ test('videos attach from the gallery and the file picker, and large ones show up
   page.on('dialog', (d) => { alerts.push(d.message()); d.accept(); });
   const session = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Video attachments' });
   await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), session.id);
-  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await openPaired(page);
   await page.locator('.excalidraw canvas.interactive').waitFor();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-clips-'));
   const small = path.join(ROOT, 'test', 'fixtures', 'clip.webm');
@@ -1520,7 +1527,7 @@ test('unsent text survives a reload, another chat and a closed sheet, and clears
   const context = await browser.newContext(TABLET);
   const page = await context.newPage();
   try {
-    await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+    await openPaired(page);
     const open = (id) => page.goto(`${base}/?view=sketch&session=${id}&replies=1`);
     const box = page.getByLabel('Follow-up message');
     await open(first.id);
@@ -1567,7 +1574,7 @@ test('reading back in a chat is not interrupted by new steps', async (t) => {
   const context = await browser.newContext(TABLET);
   const page = await context.newPage();
   try {
-    await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+    await openPaired(page);
     await page.goto(`${base}/?view=sketch&session=${s.id}&replies=1`);
     await page.locator('.dot.online').waitFor();
     const thread = page.locator('.thread');
@@ -1597,7 +1604,7 @@ test('deleting the open chat moves to another one, and an approval that did not 
   const context = await browser.newContext(TABLET);
   const page = await context.newPage();
   try {
-    await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+    await openPaired(page);
     await page.goto(`${base}/?view=sketch&session=${gone.id}&replies=1`);
     await page.locator('.session-title', { hasText: 'Deleted elsewhere' }).waitFor();
     await page.locator('.dot.online').waitFor();
@@ -1626,7 +1633,7 @@ test('a server that is still starting shows a retry message, not the pairing scr
   const page = await context.newPage();
   try {
     await page.route('**/api/auth', (route) => route.abort());
-    await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+    await openPaired(page);
     await page.getByText("Can't load Sketchpad from the PC. Trying again").waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Pair this tablet' }).count(), 0);
     await page.route('**/api/config', (route) => route.fulfill({ status: 500, json: { error: 'busy' } }));
@@ -1646,7 +1653,7 @@ test('a drawing is saved when the tablet sleeps, and is not overwritten when it 
     await page.waitForTimeout(500);
   };
   try {
-    await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+    await openPaired(page);
     await page.goto(`${base}/?view=sketch&session=${s.id}&replies=0`);
     await ready();
     await draw(page, [[350, 300], [420, 360], [480, 280]]);

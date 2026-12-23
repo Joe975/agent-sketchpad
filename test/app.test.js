@@ -69,6 +69,7 @@ test('API needs pairing; PIN sets a cookie that works', async () => {
   // No route hands out PINs over HTTP, even to loopback (a DNS-rebinding page would look local).
   const minted = await fetch(base + '/api/pin', { method: 'POST' });
   assert.ok(!(await minted.text()).includes('"pin"'), 'PINs are only issued by npm run pin');
+  assert.equal((await fetch(`${base}/pair?token=${ctx.auth.token}`)).headers.get('set-cookie'), null, 'an address does not pair a device');
   const pin = ctx.auth.newPin();
   const res = await fetch(base + '/api/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin }) });
   assert.equal(res.status, 200);

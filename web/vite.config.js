@@ -14,7 +14,6 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': backend,
-      '/pair': backend,
       '/ws': { target: backend.replace('http', 'ws'), ws: true },
     },
   },

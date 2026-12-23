@@ -180,11 +180,6 @@ export function createServer({
       res.setHeader('Set-Cookie', auth.cookieHeader());
       res.json({ ok: true });
     });
-    app.get('/pair', (req, res) => {
-      if (!auth.checkToken(String(req.query.token ?? ''))) return res.status(401).send('Bad pairing link');
-      res.setHeader('Set-Cookie', auth.cookieHeader());
-      res.redirect('/');
-    });
   }
 
   // Called by the approval MCP server a Claude run spawned. Held open until the tablet answers.
