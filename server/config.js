@@ -64,9 +64,19 @@ export function deepMerge(base, extra) {
   return out;
 }
 
+/** The config file's contents. Windows tools often save it with a byte order mark, which JSON.parse rejects. */
+export function parseConfig(text, file) {
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch (error) {
+    const hint = /escaped character|Unicode escape/i.test(error.message) ? ' Use forward slashes in Windows paths, for example "C:/Users/sam/code".' : '';
+    throw new Error(`${file} is not valid JSON: ${error.message}.${hint}`, { cause: error });
+  }
+}
+
 /** Defaults, then sketchpad.config.json (if present), then overrides. */
 export function loadConfig({ file = path.join(ROOT, 'sketchpad.config.json'), overrides = {} } = {}) {
   let fromFile = {};
-  if (file && fs.existsSync(file)) fromFile = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (file && fs.existsSync(file)) fromFile = parseConfig(fs.readFileSync(file, 'utf8'), file);
   return deepMerge(deepMerge(DEFAULTS, fromFile), overrides);
 }

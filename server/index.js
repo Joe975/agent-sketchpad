@@ -1,7 +1,9 @@
 import os from 'node:os';
-import { loadConfig } from './config.js';
+import path from 'node:path';
+import { loadConfig, ROOT } from './config.js';
 import { Auth } from './auth.js';
 import { createServer } from './app.js';
+import { listenProblem, startupWarnings } from './startup.js';
 
 // Home LANs are usually 192.168.x; 172.16-31.x is often a WSL/Docker virtual adapter the tablet can't reach.
 const lanRank = (ip) => (ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : 2);
@@ -14,13 +16,20 @@ function lanAddresses() {
   return out.sort((a, b) => lanRank(a) - lanRank(b));
 }
 
-const config = loadConfig();
+function stop(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+let config;
+try {
+  config = loadConfig();
+} catch (error) {
+  stop(error.message);
+}
 
 if (process.argv[2] === 'pin') {
-  if (config.tabletTls != null) {
-    console.error('Tablet certificate mode is enabled. PIN pairing is disabled.');
-    process.exit(1);
-  }
+  if (config.tabletTls != null) stop('Tablet certificate mode is enabled. PIN pairing is disabled.');
   // Issue a fresh pairing PIN for the running server (it reads data/auth.json on each try).
   const pin = new Auth(config.dataDir).newPin();
   console.log(`Pairing PIN: ${pin} (valid 10 minutes)`);
@@ -34,6 +43,8 @@ if (approvalServer !== server) {
     approvalServer.listen(0, '127.0.0.1', resolve);
   });
 }
+for (const warning of startupWarnings(config, { webDist: path.join(ROOT, 'web', 'dist') })) console.warn(`Warning: ${warning}`);
+server.once('error', (error) => stop(listenProblem(error, config)));
 server.listen(config.port, config.host, () => {
   if (!auth) {
     console.log(`Sketchpad is listening at ${config.tabletTls.origin} with tablet certificate authentication.`);
