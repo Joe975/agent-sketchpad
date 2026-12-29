@@ -1,22 +1,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Marked } from 'marked';
 import { api } from './api.js';
+import { markdown } from './safe-markdown.js';
 import AgentOptions, { readChoices, rememberChoice, resolveChoice } from './AgentOptions.jsx';
 import { readFavorites, writeFavorites, toggleFavorite, sortFavoritesFirst } from './favorites.js';
 import { ContextMeter } from './ContextMeter.jsx';
 import AttachPicker, { readAttachments, pasteFilesHandler } from './Attachments.jsx';
 import { REPEAT_INTERVALS } from '../../shared/repeat.js';
 import { defaultUntil, intervalLabel, repeatStatus } from './repeat-form.js';
+import { ScheduleList, TimingFields } from './Schedules.jsx';
+import { defaultTiming, timingReady, whenFrom } from './schedule-form.js';
+import { groupByLead } from '../../shared/helpers.js';
+import { openQuestions } from '../../shared/schedule.js';
 import './projects.css';
-
-const escapeHtml = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-const markdown = new Marked({
-  renderer: {
-    html: ({ text }) => escapeHtml(text),
-    link({ tokens }) { return this.parser.parseInline(tokens); },
-    image: ({ text }) => escapeHtml(text),
-  },
-});
+import './helpers.css';
 
 // Unflagged chats shown under Project activity before "Show all".
 const RECENT_LIMIT = 8;
@@ -94,7 +90,7 @@ function Activity({ sessions, agentLabels, onOpenRun, renamable = false }) {
   };
   return (
     <ul className="project-activity">
-      {sessions.map((session) => (
+      {groupByLead(sessions).map(({ session, helpers }) => (
         <li key={session.id}>
           {renaming === session.id ? <RenameForm session={session} onDone={() => setRenaming(null)} /> : <>
             <button type="button" onClick={() => onOpenRun(session.id)}>
@@ -114,6 +110,10 @@ function Activity({ sessions, agentLabels, onOpenRun, renamable = false }) {
                 onClick={() => remove(session)}>Delete</button>
             </div>}
           </>}
+          {helpers.length > 0 && <details className="helper-rows" open={helpers.some((h) => h.running) || undefined}>
+            <summary>{helpers.length} {helpers.length === 1 ? 'helper' : 'helpers'}{helpers.some((h) => h.running) ? `, ${helpers.filter((h) => h.running).length} working` : ''}</summary>
+            <Activity sessions={helpers} agentLabels={agentLabels} onOpenRun={onOpenRun} renamable={renamable} />
+          </details>}
         </li>
       ))}
       {error && <li role="alert">{error}</li>}
@@ -176,7 +176,7 @@ function AllowedRules({ projectId, revision, agentLabels }) {
           <li key={rule.id}>
             <div>
               <small>{agentLabels[rule.agent] ?? rule.agent} · {rule.toolName}</small>
-              <code>{rule.target ?? `Every ${rule.toolName} request`}</code>
+              <code>{rule.kind === 'app' ? `${rule.description} (every project)` : rule.target ?? `Every ${rule.toolName} request`}</code>
             </div>
             <button type="button" className="btn" onClick={() => remove(rule.id)}>Remove</button>
           </li>
@@ -187,7 +187,7 @@ function AllowedRules({ projectId, revision, agentLabels }) {
   );
 }
 
-function ProjectDetail({ project, agents, agentLabels, sessions, onOpenRun, onStarted }) {
+function ProjectDetail({ project, agents, agentLabels, sessions, schedules, onOpenRun, onStarted }) {
   const [details, setDetails] = useState(null);
   const [viewError, setViewError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -198,13 +198,21 @@ function ProjectDetail({ project, agents, agentLabels, sessions, onOpenRun, onSt
   const [files, setFiles] = useState([]);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
+  const [uploadProgress, setUploadProgress] = useState(null);
   const [showAll, setShowAll] = useState(false);
-  // '' runs once; a number repeats a fresh chat every that many minutes until `until`.
-  const [every, setEvery] = useState('');
+  // '' runs now; 'once' and 'recurring' schedule it; a number repeats a fresh chat every that many minutes until `until`.
+  const [run, setRun] = useState('');
+  const scheduling = run === 'once' || run === 'recurring';
+  const every = scheduling ? '' : run;
+  const [timing, setTiming] = useState(defaultTiming);
+  const scheduleRef = useRef(null);
   const [until, setUntil] = useState(defaultUntil);
   const [repeats, setRepeats] = useState([]);
   const flagged = sessions.filter((session) => session.flagged);
   const others = sessions.filter((session) => !session.flagged);
+  // Counted by lead, so a chat's helpers never push other chats off the short list.
+  const groups = groupByLead(others);
+  const shown = showAll ? others : groups.slice(0, RECENT_LIMIT).flatMap(({ session, helpers }) => [session, ...helpers]);
   const projectPath = `/api/projects/${encodeURIComponent(project.id)}`;
 
   useEffect(() => {
@@ -243,6 +251,15 @@ function ProjectDetail({ project, agents, agentLabels, sessions, onOpenRun, onSt
     setSendError('');
     try {
       let sessionId;
+      if (scheduling) {
+        await api(`${projectPath}/schedules`, { method: 'POST', body: { agent, text: instruction, ...choice, when: whenFrom(run, timing) } });
+        rememberChoice(agent, choice);
+        setInstruction('');
+        setRun('');
+        onStarted();
+        scheduleRef.current?.scrollIntoView({ block: 'start' });
+        return;
+      }
       if (every) {
         const result = await api(`${projectPath}/repeats`, {
           method: 'POST',
@@ -250,11 +267,11 @@ function ProjectDetail({ project, agents, agentLabels, sessions, onOpenRun, onSt
         });
         sessionId = result.sessionId;
         setRepeats((list) => [...list, result.repeat]);
-        setEvery('');
+        setRun('');
       } else {
         ({ sessionId } = await api(`${projectPath}/updates`, {
           method: 'POST',
-          body: { agent, text: instruction, ...choice, attachments: files.length ? await readAttachments(files) : undefined },
+          body: { agent, text: instruction, ...choice, attachments: await readAttachments(files, setUploadProgress) },
         }));
       }
       rememberChoice(agent, choice);
@@ -266,6 +283,7 @@ function ProjectDetail({ project, agents, agentLabels, sessions, onOpenRun, onSt
       setSendError(error.message);
     } finally {
       setSending(false);
+      setUploadProgress(null);
     }
   };
 
@@ -284,6 +302,7 @@ function ProjectDetail({ project, agents, agentLabels, sessions, onOpenRun, onSt
           ))}
         </nav>
       )}
+      <div ref={scheduleRef}><ScheduleList schedules={schedules} agentLabels={agentLabels} onOpenRun={onOpenRun} /></div>
       <section aria-label="Project documents" className="project-docs">
         {viewError && <p role="alert">{viewError}</p>}
         {!details && !viewError && <p role="status">Loading project…</p>}
@@ -317,8 +336,8 @@ function ProjectDetail({ project, agents, agentLabels, sessions, onOpenRun, onSt
           </>}
           {flagged.length > 0 && others.length > 0 && <h4 className="activity-group">Recent</h4>}
           {others.length > 0 && <>
-            <Activity sessions={showAll ? others : others.slice(0, RECENT_LIMIT)} agentLabels={agentLabels} onOpenRun={onOpenRun} renamable />
-            {others.length > RECENT_LIMIT && (
+            <Activity sessions={shown} agentLabels={agentLabels} onOpenRun={onOpenRun} renamable />
+            {groups.length > RECENT_LIMIT && (
               <button type="button" className="btn doc-toggle" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)}>
                 {showAll ? 'Show fewer' : `Show all ${others.length}`}
               </button>
@@ -334,7 +353,7 @@ function ProjectDetail({ project, agents, agentLabels, sessions, onOpenRun, onSt
         <label htmlFor="project-instruction">What should the agent do in {project.name}?</label>
         <textarea id="project-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)}
           onPaste={pasteFilesHandler(files, setFiles, sending)} rows="4" maxLength={8000} />
-        <AttachPicker files={files} onChange={setFiles} disabled={sending} />
+        <AttachPicker files={files} onChange={setFiles} disabled={sending} progress={uploadProgress} />
         <div className="project-send">
           <label>Agent
             <select value={agent} disabled={sending} onChange={(event) => setAgent(event.target.value)}>
@@ -344,8 +363,11 @@ function ProjectDetail({ project, agents, agentLabels, sessions, onOpenRun, onSt
           <AgentOptions models={models} choice={choice} disabled={sending}
             onChange={(picked) => setChoices((current) => ({ ...current, [agent]: picked }))} />
           <label>Run
-            <select aria-label="Run" value={every} disabled={sending} onChange={(event) => setEvery(event.target.value)}>
-              <option value="">Once</option>
+            <select aria-label="Run" value={run} disabled={sending} onChange={(event) => { setRun(event.target.value); setTiming(defaultTiming()); }}>
+              <option value="">Now</option>
+              {/* A server from before scheduled tasks sends no list. */}
+              {schedules && <option value="once">Later, once</option>}
+              {schedules && <option value="recurring">Recurring</option>}
               {REPEAT_INTERVALS.map((minutes) => <option key={minutes} value={minutes}>Repeat every {intervalLabel(minutes)}</option>)}
             </select>
           </label>
@@ -353,9 +375,10 @@ function ProjectDetail({ project, agents, agentLabels, sessions, onOpenRun, onSt
             <input type="datetime-local" aria-label="Until" value={until} disabled={sending} required
               onChange={(event) => setUntil(event.target.value)} />
           </label>}
+          {scheduling && <TimingFields type={run} timing={timing} onChange={setTiming} disabled={sending} />}
           <button type="submit" className="btn"
-            disabled={sending || !agent || (every ? !instruction.trim() || files.length > 0 || !until : !instruction.trim() && !files.length)}>
-            {sending ? 'Starting…' : every ? 'Start repeating' : 'Start update'}
+            disabled={sending || !agent || (scheduling ? !instruction.trim() || files.length > 0 || !timingReady(run, timing) : every ? !instruction.trim() || files.length > 0 || !until : !instruction.trim() && !files.length)}>
+            {sending ? 'Starting…' : scheduling ? 'Schedule' : every ? 'Start repeating' : 'Start update'}
           </button>
         </div>
         {every && <p className="muted repeat-help">
@@ -363,13 +386,18 @@ function ProjectDetail({ project, agents, agentLabels, sessions, onOpenRun, onSt
           It waits while the last run is still working. The agent can stop the repeat when the work is done.
           {files.length > 0 && ' Remove the attached files to repeat; repeats are text only.'}
         </p>}
+        {scheduling && <p className="muted repeat-help">
+          An explorer looks through the project now, without changing anything, and writes a plan and any questions.
+          The run goes ahead {run === 'once' ? 'at that time' : 'each time'} whether or not you answer. Steps that can't be undone, such as publishing, wait for your OK unless you ask for them here.
+          {files.length > 0 && ' Remove the attached files to schedule it; scheduled tasks are text only.'}
+        </p>}
         {sendError && <p role="alert">{sendError}</p>}
       </form>
     </article>
   );
 }
 
-export default function Projects({ projects, agents, agentLabels, sessions, selected, onSelect, onOpenRun, onStarted }) {
+export default function Projects({ projects, agents, agentLabels, sessions, schedules, selected, onSelect, onOpenRun, onStarted }) {
   const [query, setQuery] = useState('');
   const [favorites, setFavorites] = useState(readFavorites);
   const repos = projects.filter((project) => project.id !== 'scratch');
@@ -377,6 +405,9 @@ export default function Projects({ projects, agents, agentLabels, sessions, sele
   const flip = (id) => setFavorites((current) => { const next = toggleFavorite(current, id); writeFavorites(next); return next; });
   const project = repos.find((entry) => entry.id === selected);
   const active = sessions.filter((session) => session.running);
+  const names = Object.fromEntries(projects.map((entry) => [entry.id, entry.name]));
+  const asking = {};
+  for (const schedule of schedules ?? []) asking[schedule.projectId] = (asking[schedule.projectId] ?? 0) + openQuestions(schedule);
   const dots = {};
   for (const session of sessions) {
     if (session.running) dots[session.projectId] = 'running';
@@ -393,6 +424,7 @@ export default function Projects({ projects, agents, agentLabels, sessions, sele
             <button type="button" aria-current={entry.id === selected ? 'true' : undefined}
               onClick={() => onSelect(entry.id)}>
               <span className="project-name">{entry.name}</span>
+              {asking[entry.id] > 0 && <span className="schedule-open" title="Questions about scheduled tasks" aria-label={`${asking[entry.id]} open ${asking[entry.id] === 1 ? 'question' : 'questions'}`}>{asking[entry.id]}</span>}
               {dots[entry.id] && <span className={`project-dot ${dots[entry.id]}`} role="img"
                 aria-label={dots[entry.id] === 'running' ? 'Agent running' : 'Finished, not viewed'} />}
             </button>
@@ -414,8 +446,12 @@ export default function Projects({ projects, agents, agentLabels, sessions, sele
         {project ? (
           <ProjectDetail key={project.id} project={project} agents={agents} agentLabels={agentLabels}
             sessions={sessions.filter((session) => session.projectId === project.id)}
+            schedules={schedules?.filter((schedule) => schedule.projectId === project.id)}
             onOpenRun={onOpenRun} onStarted={onStarted} />
-        ) : <p className="project-empty">Choose a project to see its status, tasks and activity.</p>}
+        ) : <>
+          <ScheduleList schedules={schedules} projectNames={names} agentLabels={agentLabels} onOpenRun={onOpenRun} />
+          <p className="project-empty">Choose a project to see its status, tasks and activity.</p>
+        </>}
       </div>
     </div>
   );

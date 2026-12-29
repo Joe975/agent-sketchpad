@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { startCodexAppServer } from './codex-app-server.js';
 import { spawnJsonl } from './proc.js';
 import { loadCodexModels, buildCatalog } from './models.js';
 
@@ -62,13 +63,24 @@ export function createCodexAdapter(cfg) {
   return {
     id: 'codex',
     imageMode: 'attached',
+    // Goal turns run on `codex exec`, which would need the run's secret on its command line.
+    canLead: ({ goal }) => cfg.appServer !== false && !goal,
     // Ask the installed CLI which models it offers; cached after the first call.
     catalog() {
       catalogPromise ??= (cfg.models ? Promise.resolve(cfg.models) : loadCodexModels(cfg.command || 'codex')).then(buildCatalog);
       return catalogPromise;
     },
-    start({ prompt, systemContext, cwd, addDirs, resumeId, imagePath, model, effort, onEvent }) {
-      const args = buildCodexArgs({ resumeId, sandbox: cfg.sandbox, model: model || cfg.model, effort: effort || cfg.effort, addDirs, imagePath });
+    start({ prompt, systemContext, cwd, addDirs: runDirs = [], resumeId, imagePath, model: pickedModel, effort: pickedEffort, readOnly, helpers, onEvent, requestApproval }) {
+      const sandbox = readOnly ? 'read-only' : cfg.sandbox;
+      const addDirs = [...runDirs, ...(cfg.writableDirs ?? [])];
+      const model = pickedModel || cfg.model;
+      const effort = pickedEffort || cfg.effort;
+      // Only `codex exec` reads /goal from the message, so goal turns stay on it.
+      if (cfg.appServer !== false && !/^\/goal\b/.test(prompt)) {
+        return startCodexAppServer({ command: cfg.command || 'codex', args: cfg.appServerArgs, prompt: codexMessage(prompt, systemContext),
+          cwd, addDirs, resumeId, imagePath, sandbox, model, effort, helpers, onEvent, requestApproval });
+      }
+      const args = buildCodexArgs({ resumeId, sandbox, model, effort, addDirs, imagePath });
       return spawnJsonl({ command: cfg.command || 'codex', args, cwd, stdinText: codexMessage(prompt, systemContext), parse: parseCodexLine, onEvent });
     },
   };

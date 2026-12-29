@@ -22,6 +22,12 @@ export const IconImage = () => (
     <path d="M21 16l-5-5-9 9" />
   </Svg>
 );
+export const IconCamera = () => (
+  <Svg>
+    <path d="M3 8h4l2-3h6l2 3h4v11H3z" />
+    <circle cx="12" cy="13" r="3.5" />
+  </Svg>
+);
 export const IconMonitor = () => (
   <Svg>
     <rect x="3" y="4" width="18" height="12" rx="2" />

@@ -1,0 +1,46 @@
+.schedule-list { scroll-margin-top: 16px; display: grid; gap: 10px; max-width: 980px; margin: 0 auto 22px; }
+.schedule-list > h3 { margin: 0; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-faint); }
+.schedule-card { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); overflow-wrap: anywhere; }
+.schedule-card.ended .schedule-title { color: var(--text-soft); }
+.schedule-card > [role=alert] { margin: 0; padding: 0 16px 12px; color: var(--bad); }
+.schedule-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; width: 100%; min-height: 56px; padding: 11px 16px;
+  border: 0; border-radius: inherit; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.schedule-head:hover { background: var(--surface-2); }
+.schedule-title { flex: 1 1 200px; min-width: 0; font-weight: 650; }
+.schedule-head small { flex: 1 0 100%; color: var(--text-soft); }
+.schedule-open, .view-count {
+  padding: 1px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 0.78rem; font-weight: 700;
+}
+.view-count { margin-left: 6px; padding-inline: 6px; }
+.schedule-body { display: grid; gap: 14px; padding: 4px 16px 14px; }
+.schedule-body h4 { margin: 0 0 4px; font-size: 0.92rem; }
+.schedule-body h4 small { font-weight: 400; }
+.schedule-body small, .schedule-body .muted { color: var(--text-soft); }
+.schedule-body p { margin: 0; }
+.schedule-body textarea { width: 100%; min-height: 44px; padding: 9px 12px; resize: vertical; line-height: 1.45; }
+.schedule-body .btn { min-height: 42px; }
+.schedule-text { max-height: 10em; overflow: auto; white-space: pre-wrap; color: var(--text-soft); }
+.schedule-questions { display: grid; gap: 12px; padding: 12px 14px; border-radius: var(--radius); background: var(--accent-soft); }
+.schedule-questions h4 { margin: 0; }
+.schedule-questions label { display: grid; gap: 4px; }
+.schedule-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--text-soft); }
+.schedule-plan summary { min-height: 42px; padding: 9px 0; font-weight: 650; cursor: pointer; }
+.schedule-plan .md { max-height: 50vh; overflow: auto; margin-bottom: 10px; }
+.schedule-plan form { display: grid; gap: 10px; }
+.schedule-needs ul { margin: 0 0 4px; padding-left: 20px; }
+.schedule-last > p { max-height: 7.5em; overflow: auto; margin-bottom: 8px; white-space: pre-wrap; }
+.schedule-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.schedule-remove { margin-left: auto; color: var(--bad); }
+.schedule-edit { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); }
+.schedule-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.schedule-fields label { display: grid; gap: 4px; color: var(--text-soft); font-size: 0.9rem; }
+.schedule-fields select, .schedule-fields input, .project-send input[type=time] { min-height: 46px; padding: 10px 12px; }
+.schedule-days { display: flex; flex-wrap: wrap; gap: 6px; }
+.schedule-days .btn { min-height: 44px; min-width: 52px; padding-inline: 10px; }
+.project-send .schedule-days { flex: 1 0 100%; }
+/* The form's button rule paints every button as the main action. */
+.project-send .schedule-days .btn { margin-left: 0; background: var(--surface-2); border-color: var(--line-strong); color: var(--text-soft); }
+.schedule-days .btn[aria-pressed=true], .project-send .schedule-days .btn[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: var(--text); font-weight: 650; }
+.thread .schedule-card { margin-block: 12px; }

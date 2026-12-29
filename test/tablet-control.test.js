@@ -12,6 +12,10 @@ test('only the pinned tablet can view projects and submit updates over HTTPS and
   const ctx = await tabletFixture(t, {
     hardwareStatus: async () => ({ latest: { cpu: 12, ram: 64, gpu: 0 }, history: [], available: true, fresh: true }),
     subscriptionUsage: async () => [{ id: 'claude', windows: [] }],
+    workspaceLeases: async ({ action, minutes } = {}) => {
+      if (action === 'extend') throw new Error('already ended');
+      return { action, minutes };
+    },
   });
   const ca = fs.readFileSync(ctx.file('ca.pem'));
   const identity = (name) => ({
@@ -126,6 +130,48 @@ test('only the pinned tablet can view projects and submit updates over HTTPS and
   assert.equal(JSON.parse((await request('/api/projects/demo/repeats')).text)[0].id, repeat.id);
   assert.equal(JSON.parse((await post(`/api/repeats/${repeat.id}/stop`, {})).text).endReason, 'stopped');
   assert.equal((await post('/api/repeats/missing/stop', {})).status, 404);
+
+  // Scheduled tasks: the explorer plans at once, and the run gets the plan and the user's answers.
+  const send = async (method, route, body) => {
+    const response = await request(route, { method, headers: { origin: ctx.origin, 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+    return { status: response.status, body: response.text ? JSON.parse(response.text) : null };
+  };
+  const task = { agent: 'echo', text: 'Tidy the notes', when: { type: 'recurring', time: '06:00', days: [1] } };
+  assert.equal((await send('POST', '/api/projects/demo/schedules', { ...task, when: { type: 'once', at: 1 } })).status, 400);
+  assert.equal((await send('POST', '/api/projects/demo/schedules', { ...task, agent: 'nobody' })).status, 400);
+  const booked = await send('POST', '/api/projects/demo/schedules', task);
+  assert.equal(booked.status, 201);
+  const route = `/api/schedules/${booked.body.id}`;
+  await ctx.runs.idle(booked.body.plan.sessionId);
+  const [listed] = JSON.parse((await request('/api/schedules')).text);
+  assert.equal(listed.plan.status, 'ready');
+  assert.match(ctx.store.getSession(listed.plan.sessionId).turns.at(-1).text, /\*\*Plan\*\*/);
+  const [question] = listed.plan.questions;
+  assert.equal((await send('PATCH', `${route}/plan`, { answers: { [question.id]: 'The bench notes' } })).body.plan.questions[0].answer, 'The bench notes');
+  assert.equal((await send('PATCH', route, { effort: 'max' })).status, 400);
+  const ran = await send('POST', `${route}/run`);
+  const runId = ran.body.runs[0].sessionId;
+  await ctx.runs.idle(runId);
+  assert.deepEqual(ctx.store.getSession(runId).turns[0].schedule, { id: booked.body.id, role: 'run' });
+  assert.match((await send('GET', '/api/schedules')).body[0].lastRun.text, /^Echo: Tidy the notes/);
+  assert.equal((await request(route, { method: 'DELETE', headers: { origin: ctx.origin } })).status, 204);
+  assert.equal((await send('POST', `${route}/run`)).status, 404);
+});
+
+test('tablet and phone can be removed independently while unlisted siblings stay denied', async t => {
+  for (const devices of [['tablet', 'phone'], ['tablet'], ['phone']]) {
+    const { file, origin } = await tabletFixture(t, { devices });
+    for (const name of ['tablet', 'phone', 'other']) {
+      const response = await new Promise((resolve, reject) => {
+        https.get(origin + '/api/config', {
+          ca: fs.readFileSync(file('ca.pem')), agent: false,
+          cert: fs.readFileSync(file(name + '.pem')), key: fs.readFileSync(file(name + '.key')),
+        }, resolve).on('error', reject);
+      });
+      response.resume();
+      assert.equal(response.statusCode, devices.includes(name) ? 200 : 403, name);
+    }
+  }
 });
 
 test('certificate mode offers Always allow in a project, and the saved rule answers the next run', async (t) => {

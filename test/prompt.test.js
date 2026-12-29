@@ -10,4 +10,6 @@ test('prompts name the configured user and fall back to "The user"', () => {
   assert.match(named, /^\[Sketchpad\] Sam sent this/);
   assert.match(named, /Sam set a goal with \/goal in their message/);
   assert.doesNotMatch(named, /\b(his|him)\b/);
+  const review = buildPrompt({ text: 'Fix it', outboxDir: 'out', userName: 'Sam', videoReviewPath: 'review.json' });
+  assert.match(review, /Sam is reviewing a video\. Read their notes at review\.json/);
 });

@@ -6,12 +6,14 @@ Read `README.md` for what it does and `STATUS.md` for what's done and next. Upda
 
 - `npm test`: server tests. Fast, no network, no real agents.
 - `npm run build`, then `npm run test:e2e`: browser tests with the echo agent. Screenshots in `e2e/artifacts/` (gitignored); look at them after UI changes.
+- `node scripts/e2e-parallel.mjs`: the same browser tests in four parallel parts.
 - `npm run check:private`: scans tracked files and commit authors for personal data. Run it before every commit and push.
 - `node e2e/live-agent.mjs claude haiku` or `... codex`: real agent runs. Use sparingly.
+- `node e2e/live-helpers.mjs LEAD[:model] HELPER[:model] WORK_DIR`: a real lead delegates to a real helper in a throwaway repo and merges it.
 
 ## Keep it public-safe
 
-This repo is public. Never commit personal data: real names, emails, hostnames, LAN addresses, user folders, or private project names and paths. Use `Sam`, `Desk PC`, `C:/Users/sam/...` and `192.168.1.50` in examples. Commit with a GitHub noreply email. The scanner's generic rules are in `scripts/check-private.mjs`. Each maintainer keeps their own patterns outside the repo in `~/.config/sketchpad/private-patterns.txt`.
+This repo is public. Never commit personal data: real names, emails, hostnames, LAN addresses, user folders, or private project names and paths. Use `Sam`, `Desk PC`, `C:/Users/sam/...` and `192.168.1.50` in examples. Commit with a GitHub noreply email. The scanner's generic rules are in `scripts/check-private.mjs`. Each maintainer keeps their own patterns outside the repo in `~/.config/sketchpad/private-patterns.txt`. An `allow-commit <full hash>` line there accepts the author of that one published commit; adding one is the maintainer's decision.
 
 ## Gotchas
 
@@ -20,6 +22,9 @@ This repo is public. Never commit personal data: real names, emails, hostnames, 
 - If Playwright's headless shell isn't installed, the e2e test falls back to the newest `%LOCALAPPDATA%\ms-playwright\chromium-*\chrome-win64\chrome.exe`; override with `SKETCHPAD_CHROMIUM`.
 - The tablet loads the app over plain HTTP, which is not a secure context: no `crypto.randomUUID`, no service worker, no clipboard API. Use `randomId()` from `web/src/api.js`.
 - Excalidraw fonts are copied into `web/public/fonts` at build time (`web/scripts/copy-fonts.mjs`) and `window.EXCALIDRAW_ASSET_PATH = '/'` keeps it off the CDN.
+- Codex chats run over `codex app-server` (`server/agents/codex-app-server.js`); only goal turns still use `codex exec`, which parses `/goal`. Both open the same saved threads. App-server asks again at nearly every screen step, so Sketchpad's own per-app rule answers; nothing is saved in Codex's settings.
+- Codex always keeps `.git` read-only in `workspace-write`; adding it to `writable_roots` does not help (checked on CLI 0.177.1). Git writes need the tablet's Allow.
+- Run tests from a path with no dot folder in it. Express `sendFile` returns 404 for anything under one, so model and video tests fail there.
 - `codex exec resume` has no `-s` or `--add-dir`; the adapter passes the sandbox through `-c` overrides.
 - Agent CLIs get the prompt on stdin, not argv, to avoid Windows quoting limits.
 - A run's approval secret is written to `data/sessions/<id>/runs/<turn>/mcp.json` and deleted when the run ends.

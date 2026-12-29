@@ -8,8 +8,10 @@ import { loadConfig } from '../server/config.js';
 import { createEchoAdapter } from '../server/agents/echo.js';
 import { isTap } from '../web/src/model/tap.js';
 import { displayPoint, displayDirection } from '../shared/model-frame.js';
+import { findGlbs, GLB_DISPLAY } from '../server/models.js';
+import { makeGlb } from './helpers/glb.js';
 
-let ctx, base, headers, project, dataDir, lastRun;
+let ctx, base, headers, project, dataDir, lastRun, lastAdapter;
 const json = async (url, body, method = body ? 'POST' : 'GET') => {
   const res = await fetch(base + url, { method, headers, body: body && JSON.stringify(body) });
   return { status: res.status, body: await res.json() };
@@ -25,6 +27,7 @@ before(async () => {
     agents: { claude: { enabled: false }, codex: { enabled: false }, echo: { enabled: true } },
   } });
   const adapter = createEchoAdapter({ delayMs: 20 });
+  lastAdapter = adapter;
   const start = adapter.start;
   adapter.start = (input) => { lastRun = input; fs.writeFileSync(path.join(input.outboxDir, 'revised.stl'), 'solid revised\nendsolid revised'); return start(input); };
   ctx = createServer({ config, adapters: { echo: { label: 'Echo', adapter } } });
@@ -138,4 +141,72 @@ test('rotated assembly reviews retain CAD pins and send displayed positions, nor
   assert.deepEqual(snapshot.pins[0].displayNormal, displayDirection(annotation.normal, displayTransform));
   assert.deepEqual(snapshot.pins[0].camera, annotation.camera);
   assert.match(snapshot.coordinateFrame, /CAD frame/);
+});
+
+test('GLBs anywhere in a project are listed newest first with metres, Y up and the GLB frame', async () => {
+  const deep = path.join(project, 'examples', 'mech', 'attempts');
+  for (const [attempt, age] of [['a01', 2000], ['a02', 1000]]) {
+    const out = path.join(deep, attempt, 'out');
+    fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(path.join(out, 'mech.glb'), makeGlb());
+    const when = new Date(Date.now() - age * 1000);
+    fs.utimesSync(path.join(out, 'mech.glb'), when, when);
+  }
+  fs.mkdirSync(path.join(project, 'node_modules', 'pkg'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'node_modules', 'pkg', 'skip.glb'), makeGlb());
+  for (const scratch of ['local-work', 'pytest-run1']) {
+    fs.mkdirSync(path.join(project, scratch), { recursive: true });
+    fs.writeFileSync(path.join(project, scratch, 'scratch.glb'), makeGlb());
+  }
+  fs.writeFileSync(path.join(project, 'empty.glb'), '');
+  ctx.runs.models.glbCache.clear();
+  const s = await newSession(), root = `/api/sessions/${s.id}/models`;
+  const glbs = (await json(root)).body.filter((m) => m.description.endsWith('.glb'));
+  assert.deepEqual(glbs.map((m) => m.title), ['mech (examples/mech/attempts/a02/out)', 'mech (examples/mech/attempts/a01/out)'],
+    'same-named attempts are told apart by folder; node_modules, scratch folders and empty files are skipped');
+  const model = (await json(`${root}/${glbs[0].id}`)).body;
+  assert.equal(model.format, 'glb'); assert.equal(model.units, 'm'); assert.equal(model.up, 'Y');
+  assert.deepEqual(model.displayTransform, GLB_DISPLAY);
+  const part = await fetch(`${base}${root}/${glbs[0].id}/parts/part`, { headers });
+  assert.equal(part.status, 200);
+  assert.equal(Buffer.from(await part.arrayBuffer()).toString('ascii', 0, 4), 'glTF');
+
+  const url = `${root}/${glbs[0].id}`;
+  const animated = { ...pin(), partId: 'part', position: [0.25, 0.1, 0], normal: [1, 0, 0], animation: { clip: 'Turn', time: 0.5 } };
+  const saved = await json(`${url}/review`, { ...model.review, modelHash: model.modelHash, pins: [animated] }, 'PUT');
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body.pins[0].animation, { clip: 'Turn', time: 0.5 });
+  assert.match(saved.body.coordinateFrame, /GLB file's own frame: metres, Y up/);
+  for (const animation of [{ clip: 'Turn', time: -1 }, { clip: 7, time: 0 }, null]) {
+    assert.equal((await json(`${url}/review`, { ...saved.body, pins: [{ ...animated, animation }] }, 'PUT')).status, 400);
+  }
+  const stl = (await json(root)).body.find((m) => m.title === 'test');
+  const stlModel = (await json(`${root}/${stl.id}`)).body;
+  assert.equal((await json(`${root}/${stl.id}/review`, { ...stlModel.review, modelHash: stlModel.modelHash,
+    pins: [{ ...animated }] }, 'PUT')).status, 400, 'STL pins have no animation pose');
+});
+
+test('GLB discovery stops at its entry budget instead of walking a huge tree', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-glb-budget-'));
+  for (let i = 0; i < 30; i++) fs.mkdirSync(path.join(dir, `a${String(i).padStart(2, '0')}`));
+  fs.mkdirSync(path.join(dir, 'z', 'deep'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'z', 'deep', 'far.glb'), makeGlb({ animation: false }));
+  fs.writeFileSync(path.join(dir, 'near.glb'), makeGlb({ animation: false }));
+  assert.deepEqual(findGlbs(dir).map((f) => path.basename(f)).sort(), ['far.glb', 'near.glb']);
+  assert.deepEqual(findGlbs(dir, { budget: 32 }).map((f) => path.basename(f)), ['near.glb'], 'shallow files are found first');
+});
+
+test('an agent can return a GLB and it opens from the reply', async () => {
+  const s = await newSession();
+  const start = lastAdapter.start;
+  lastAdapter.start = (input) => { fs.writeFileSync(path.join(input.outboxDir, 'rigged.glb'), makeGlb()); return start(input); };
+  try {
+    await json(`/api/sessions/${s.id}/turns`, { text: 'Make it animated' });
+    await ctx.runs.idle(s.id);
+  } finally { lastAdapter.start = start; }
+  const turn = (await json(`/api/sessions/${s.id}`)).body.turns.at(-1);
+  assert.equal(turn.modelFiles.filter((name) => name.endsWith('.glb')).length, 1);
+  assert.match(lastRun.prompt, /save a GLB instead \(metres, Y up, front along -Z\)/);
+  const listed = (await json(`/api/sessions/${s.id}/models`)).body.find((m) => m.description.endsWith(turn.modelFiles.find((n) => n.endsWith('.glb'))));
+  assert.ok(listed, 'the returned GLB is in the session model list');
 });

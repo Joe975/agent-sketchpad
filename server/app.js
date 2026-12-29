@@ -8,12 +8,17 @@ import { Auth, isLocalBrowser } from './auth.js';
 import { Approvals } from './approvals.js';
 import { Runs, HttpError } from './runs.js';
 import { Repeats } from './repeats.js';
+import { Schedules } from './schedules.js';
+import { MainChat } from './main-chat.js';
+import { HelperChats } from './helper-chats.js';
 import { createAdapters } from './agents/index.js';
 import { listProjects, findProject } from './projects.js';
 import { captureDesktop } from './screenshot.js';
 import { checkChoice } from './agents/models.js';
 import { ROOT } from './config.js';
 import { Models } from './models.js';
+import { Videos } from './videos.js';
+import { Uploads } from './uploads.js';
 import { createTabletTls } from './tablet-tls.js';
 import { projectView } from './project-view.js';
 import { openLeases } from './leases.js';
@@ -46,18 +51,23 @@ const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 
 const INLINE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf', '.txt', '.md', '.log', '.json', '.csv']);
 const MAX_UPLOADS = 8;
-const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // inside the JSON message; larger files stream to /api/uploads
+const REQUEST_TIMEOUT_MS = 60 * 60 * 1000; // Node's 5 minutes would cut off a long video on slow Wi-Fi
 
-/** Uploaded files from the tablet: [{ name, data: 'data:...;base64,...' }]. */
-export function decodeAttachments(list) {
+/** Files from the tablet: [{ name, data: 'data:...;base64,...' }], or [{ name, upload: id }] for one streamed to /api/uploads. */
+export function decodeAttachments(list, uploads) {
   if (list === undefined || list === null) return [];
   if (!Array.isArray(list) || list.length > MAX_UPLOADS) throw new HttpError(400, `Attach up to ${MAX_UPLOADS} files`);
+  const streamed = list.filter((item) => item?.upload !== undefined).map((item) => item.upload);
+  if (new Set(streamed).size !== streamed.length) throw new HttpError(400, 'Each uploaded file can be attached once');
   return list.map((item) => {
+    const name = String(item?.name ?? 'file').slice(0, 120);
+    if (item?.upload !== undefined) return { name, source: uploads.resolve(item.upload) };
     const m = /^data:[^,]*?;base64,(.*)$/s.exec(String(item?.data ?? ''));
     if (!m) throw new HttpError(400, 'Attachments must be base64 data URLs');
     const buffer = Buffer.from(m[1], 'base64');
     if (buffer.length > MAX_UPLOAD_BYTES) throw new HttpError(413, 'Each file must be under 25 MB');
-    return { name: String(item.name ?? 'file').slice(0, 120), buffer };
+    return { name, buffer };
   });
 }
 
@@ -88,29 +98,42 @@ export function createServer({
   const ledger = tablet && config.leases ? openLeases(config) : null;
   const store = new Store(config.dataDir);
   const models = new Models(config, store);
+  const videos = new Videos(config, store);
+  const uploads = new Uploads(config.dataDir);
   const auth = tablet ? null : new Auth(config.dataDir);
   // Saved rules are listed and removed on a project's page, which only certificate mode has.
   const approvals = new Approvals({ timeoutMs: config.approvalTimeoutSec * 1000, rulesFile: path.join(config.dataDir, 'approval-rules.json'),
     canSaveRules: (projectId) => Boolean(tablet) && projectId !== 'scratch' });
   const server = tablet?.server ?? http.createServer();
+  server.requestTimeout = REQUEST_TIMEOUT_MS;
   const approvalServer = tablet ? http.createServer() : server;
-  const approvalUrl = () => `http://127.0.0.1:${approvalServer.address().port}/internal/approval`;
+  const internalUrl = (name) => `http://127.0.0.1:${approvalServer.address().port}/internal/${name}`;
   const runs = new Runs({
     store,
     models,
+    videos,
     config,
     adapters: adapters ?? createAdapters(config.agents),
     approvals,
-    approvalUrl,
+    approvalUrl: () => internalUrl('approval'),
     mcpScript: path.join(ROOT, 'server', 'approval-mcp.js'),
+    chatsUrl: () => internalUrl('chats'),
+    chatsScript: path.join(ROOT, 'server', 'main-chat-mcp.js'),
+    helpersUrl: () => internalUrl('helpers'),
+    helpersScript: path.join(ROOT, 'server', 'helper-mcp.js'),
   });
 
   /** Create a chat in a project and start its agent. Returns the new session id. */
-  function startChat({ projectId, agent, text, model = '', effort = '', attachments = [], title, repeat = null }) {
+  function startChat({ projectId, agent, text, model = '', effort = '', imageBuffer = null, attachments = [], title, repeat = null, schedule = null, readOnly = false, viaMain = false, viaLead = false, leadId = null, worktree = null }) {
     title ??= (text.split(/\r?\n/, 1)[0] || attachments[0].name).slice(0, 120);
     const session = store.createSession({ title, projectId, agent });
+    if (leadId) {
+      session.lead = { id: leadId, reported: null };
+      if (worktree) session.worktree = worktree;
+      store.saveSession(session);
+    }
     try {
-      runs.submit(session.id, { text, attachments, model, effort, repeat });
+      runs.submit(session.id, { text, imageBuffer, attachments, model, effort, repeat, schedule, readOnly, viaMain, viaLead });
     } catch (err) {
       store.deleteSession(session.id);
       throw err;
@@ -118,6 +141,10 @@ export function createServer({
     return session.id;
   }
   const repeats = new Repeats({ runs, file: path.join(config.dataDir, 'repeats.json'), startChat });
+  const schedules = new Schedules({ runs, file: path.join(config.dataDir, 'schedules.json'), startChat });
+  runs.planningNote = (session) => schedules.followUpNote(session);
+  const helpers = new HelperChats({ runs, approvals, config, uploads, startChat, validateChoice, gatherMs: config.helperGatherMs });
+  const mainChat = new MainChat({ runs, approvals, config, file: path.join(config.dataDir, 'main-chat.json'), uploads, helpers, startChat, validateChoice });
 
   // Warm the model catalogs (Codex asks its CLI, which takes a second or two).
   for (const a of Object.values(runs.adapters)) a.adapter.catalog?.().catch(() => {});
@@ -165,6 +192,19 @@ export function createServer({
     internal.use(express.json({ limit: '40mb' }));
     approvalServer.on('request', internal);
   }
+  // Called by the MCP servers of the main chat and of chats that can start helpers, for each of their tools.
+  for (const [name, chats] of [['chats', mainChat], ['helpers', helpers]]) {
+    internal.post(`/internal/${name}`, async (req, res) => {
+      if (!isLoopback(req)) return res.status(403).json({ error: 'loopback only' });
+      const { secret, tool, args } = req.body ?? {};
+      try {
+        res.json({ text: await chats.call(approvals.runFor(secret), tool, args) });
+      } catch (err) {
+        if (!err.status) console.error(`Tool ${tool} (${name}) failed:`, err);
+        res.status(err.status ?? 500).json({ error: err.message });
+      }
+    });
+  }
   internal.post('/internal/approval', async (req, res, next) => {
     try {
       if (!isLoopback(req)) return res.status(403).json({ error: 'loopback only' });
@@ -186,7 +226,7 @@ export function createServer({
     return s;
   };
 
-  const validateChoice = async (agent, model, effort) => {
+  async function validateChoice(agent, model, effort) {
     if (![model, effort].every((value) => value == null || typeof value === 'string')) {
       throw new HttpError(400, 'Model and effort must be strings');
     }
@@ -195,7 +235,7 @@ export function createServer({
       const problem = checkChoice((await entry.adapter.catalog?.()) ?? [], model, effort);
       if (problem) throw new HttpError(400, problem);
     }
-  };
+  }
 
   app.get('/api/config', async (_req, res) => {
     const agents = await Promise.all(
@@ -209,6 +249,7 @@ export function createServer({
       leases: Boolean(ledger),
       subscriptionUsage: Boolean(tablet && subscriptionUsage),
       subscriptionUsageRefresh: Boolean(tablet && subscriptionUsage?.canRefresh),
+      mainChat: mainChat.enabled,
       projects: listProjects(config).map(({ id, name }) => ({ id, name })),
       modelExamples: models.examples().map(({ id, title, projectId, description }) => ({ id, title, projectId, description })),
     });
@@ -250,7 +291,7 @@ export function createServer({
       const { agent, text, model = '', effort = '', attachments } = req.body ?? {};
       if (typeof agent !== 'string' || !Object.hasOwn(runs.adapters, agent)) throw new HttpError(400, 'Unknown agent');
       const instruction = typeof text === 'string' ? text.trim() : '';
-      const files = decodeAttachments(attachments);
+      const files = decodeAttachments(attachments, uploads);
       if ((!instruction && !files.length) || instruction.length > 8000) {
         throw new HttpError(400, 'Enter an instruction up to 8,000 characters, attach a file, or both');
       }
@@ -274,7 +315,48 @@ export function createServer({
       if (!repeat) throw new HttpError(404, 'No such repeat');
       res.json(repeat);
     });
+
+    const knownAgent = (agent) => {
+      if (typeof agent !== 'string' || !Object.hasOwn(runs.adapters, agent)) throw new HttpError(400, 'Unknown agent');
+    };
+    app.get('/api/schedules', (_req, res) => res.json(schedules.list()));
+    app.post('/api/projects/:id/schedules', async (req, res) => {
+      const project = projectParam(req);
+      const { agent, text, model = '', effort = '', when } = req.body ?? {};
+      knownAgent(agent);
+      await validateChoice(agent, model, effort);
+      res.status(201).json(schedules.create({ projectId: project.id, agent, text, model, effort, when }));
+    });
+    app.patch('/api/schedules/:id', async (req, res) => {
+      const { agent, model, effort } = { ...schedules.get(req.params.id), ...req.body };
+      knownAgent(agent);
+      await validateChoice(agent, model, effort);
+      res.json(schedules.update(req.params.id, req.body ?? {}));
+    });
+    app.patch('/api/schedules/:id/plan', (req, res) => res.json(schedules.updatePlan(req.params.id, req.body ?? {})));
+    app.post('/api/schedules/:id/replan', (req, res) => res.json(schedules.replan(req.params.id)));
+    app.post('/api/schedules/:id/run', (req, res) => res.json(schedules.runNow(req.params.id)));
+    app.delete('/api/schedules/:id', (req, res) => {
+      schedules.remove(req.params.id);
+      res.status(204).end();
+    });
   }
+
+  // POST because the first one creates the chat.
+  app.post('/api/main', (_req, res) => {
+    const session = mainChat.open();
+    res.json({ session: { ...session, running: runs.isRunning(session.id) }, status: mainChat.status() });
+  });
+  app.post('/api/main/plan', (_req, res) => {
+    mainChat.plan();
+    res.status(201).json(mainChat.status());
+  });
+  app.post('/api/main/suggestions/:turnId/:id/start', async (req, res) => {
+    res.status(201).json({ sessionId: await mainChat.startSuggestion(req.params.turnId, req.params.id) });
+  });
+
+  // Raw body, sent as application/octet-stream so the JSON parser leaves it alone.
+  app.post('/api/uploads', async (req, res) => res.status(201).json(await uploads.receive(req)));
 
   app.get('/api/sessions', (_req, res) => {
     res.json(store.listSessions().map((s) => ({ ...s, running: runs.isRunning(s.id) })));
@@ -291,12 +373,14 @@ export function createServer({
 
   app.patch('/api/sessions/:id', (req, res) => {
     const s = sessionParam(req);
-    const { title, projectId, agent, reviewModelId, flagged } = req.body ?? {};
+    const { title, projectId, agent, reviewModelId, reviewVideoId, flagged } = req.body ?? {};
+    if (s.main && (projectId !== undefined || agent !== undefined)) throw new HttpError(409, 'The main chat keeps its project and agent');
     if ((projectId || agent) && runs.isRunning(s.id)) throw new HttpError(409, 'Wait for the agent to finish first');
     if (projectId !== undefined) {
       if (!findProject(config, projectId)) throw new HttpError(400, 'Unknown project');
       s.projectId = projectId;
       delete s.reviewModelId;
+      delete s.reviewVideoId;
     }
     if (agent !== undefined) {
       if (!runs.adapters[agent]) throw new HttpError(400, 'Unknown agent');
@@ -306,6 +390,10 @@ export function createServer({
     if (reviewModelId !== undefined) {
       if (reviewModelId !== null) models.resolve(s, reviewModelId);
       s.reviewModelId = reviewModelId;
+    }
+    if (reviewVideoId !== undefined) {
+      if (reviewVideoId !== null) videos.resolve(s, reviewVideoId);
+      s.reviewVideoId = reviewVideoId;
     }
     if (flagged !== undefined && typeof flagged !== 'boolean') throw new HttpError(400, 'flagged must be true or false');
     if (flagged === true) s.flagged = true;
@@ -324,8 +412,10 @@ export function createServer({
   });
 
   app.delete('/api/sessions/:id', (req, res) => {
-    sessionParam(req);
+    if (sessionParam(req).main) throw new HttpError(409, 'The main chat cannot be deleted');
     runs.delete(req.params.id);
+    helpers.forgetChat(req.params.id);
+    schedules.forgetChat(req.params.id);
     broadcast({ type: 'session.deleted', sessionId: req.params.id });
     res.status(204).end();
   });
@@ -358,12 +448,43 @@ export function createServer({
     res.json(models.saveReview(session, model, req.body ?? {}));
   });
 
+  app.get('/api/sessions/:id/videos', (req, res) => res.json(videos.publicList(sessionParam(req))));
+  // Raw body, streamed to disk: a clip from the tablet can be far larger than the JSON limit.
+  app.post('/api/sessions/:id/videos', async (req, res) => {
+    res.status(201).json(await videos.upload(sessionParam(req), req, req.query.name));
+  });
+  app.get('/api/sessions/:id/videos/:videoId', (req, res) => {
+    const session = sessionParam(req);
+    res.json(videos.describe(session, videos.resolve(session, req.params.videoId)));
+  });
+  // sendFile answers Range requests, which the player needs to seek.
+  app.get('/api/sessions/:id/videos/:videoId/file', (req, res) => {
+    const video = videos.resolve(sessionParam(req), req.params.videoId);
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(video.source);
+  });
+  app.put('/api/sessions/:id/videos/:videoId/review', (req, res) => {
+    const session = sessionParam(req);
+    res.json(videos.saveReview(session, videos.resolve(session, req.params.videoId), req.body ?? {}));
+  });
+  app.put('/api/sessions/:id/videos/:videoId/stills/:noteId', (req, res) => {
+    const session = sessionParam(req);
+    res.json(videos.saveStill(session, videos.resolve(session, req.params.videoId), req.params.noteId, req.body?.image));
+  });
+  app.get('/api/sessions/:id/videos/:videoId/stills/:noteId', (req, res) => {
+    const session = sessionParam(req);
+    const file = videos.stillPath(session, videos.resolve(session, req.params.videoId), req.params.noteId);
+    if (!fs.existsSync(file)) throw new HttpError(404, 'No still for this note');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(file);
+  });
+
   app.post('/api/sessions/:id/turns', async (req, res) => {
     const { agent } = sessionParam(req);
-    const { text = '', image, model = '', effort = '', reviewModelId, reviewModelHash, reviewRevision, attachments, goal } = req.body ?? {};
+    const { text = '', image, model = '', effort = '', reviewModelId, reviewModelHash, reviewRevision, reviewVideoId, reviewVideoRevision, reviewVideoTime, attachments, goal } = req.body ?? {};
     await validateChoice(agent, model, effort);
     if (sessionParam(req).agent !== agent) throw new HttpError(409, 'The agent changed. Check your model and effort and try again.');
-    const { userTurn, turn } = runs.submit(req.params.id, { text: String(text), imageBuffer: decodePngDataUrl(image), attachments: decodeAttachments(attachments), model, effort, reviewModelId, reviewModelHash, reviewRevision, goal: goal === true });
+    const { userTurn, turn } = runs.submit(req.params.id, { text: String(text), imageBuffer: decodePngDataUrl(image), attachments: decodeAttachments(attachments, uploads), model, effort, reviewModelId, reviewModelHash, reviewRevision, reviewVideoId, reviewVideoRevision, reviewVideoTime, goal: goal === true });
     res.status(201).json({ userTurn, turn });
   });
 
@@ -372,7 +493,7 @@ export function createServer({
     const { text = '', model = '', effort = '', attachments, goal } = req.body ?? {};
     await validateChoice(agent, model, effort);
     if (sessionParam(req).agent !== agent) throw new HttpError(409, 'The agent changed. Check your model and effort and try again.');
-    res.status(201).json(runs.enqueue(req.params.id, { text: String(text), attachments: decodeAttachments(attachments), model, effort, goal: goal === true }));
+    res.status(201).json(runs.enqueue(req.params.id, { text: String(text), attachments: decodeAttachments(attachments, uploads), model, effort, goal: goal === true }));
   });
 
   app.post('/api/sessions/:id/handoff', async (req, res) => {
@@ -459,7 +580,7 @@ export function createServer({
   });
   app.get('/api/approval-rules', (req, res) => {
     const { projectId } = req.query;
-    res.json(approvals.listRules().filter((rule) => !projectId || rule.projectId === projectId));
+    res.json(approvals.listRules().filter((rule) => !projectId || rule.kind === 'app' || rule.projectId === projectId));
   });
   app.delete('/api/approval-rules/:id', (req, res) => {
     if (!approvals.removeRule(req.params.id)) throw new HttpError(404, 'That rule is already gone');
@@ -501,12 +622,16 @@ export function createServer({
 
   runs.on('session', (session) => broadcast({ type: 'session', session: { ...session, running: runs.isRunning(session.id) }, summary: { ...sessionSummary(session), running: runs.isRunning(session.id) } }));
   runs.on('event', (e) => broadcast({ type: 'run.event', ...e }));
+  if (tablet) schedules.on('change', () => broadcast({ type: 'schedules', schedules: schedules.list() }));
   approvals.on('request', (approval) => broadcast({ type: 'approval.request', approval }));
   approvals.on('resolved', (r) => broadcast({ type: 'approval.resolved', id: r.id, allow: r.allow }));
 
   function stopActivity() {
     runs.stopContinuations();
     repeats.stopTimers();
+    schedules.stopTimers();
+    mainChat.stopTimers();
+    helpers.stopTimers();
     for (const id of runs.active.keys()) runs.cancel(id);
     for (const c of wss.clients) c.terminate();
   }
@@ -514,6 +639,9 @@ export function createServer({
   server.on('listening', () => {
     runs.startContinuations();
     repeats.start();
+    schedules.start();
+    mainChat.start();
+    helpers.start();
   });
   server.on('close', () => {
     stopActivity();
@@ -526,5 +654,5 @@ export function createServer({
     server.close(callback);
   }
 
-  return { server, approvalServer, app, store, auth, approvals, runs, repeats, broadcast, shutdown };
+  return { server, approvalServer, app, store, auth, approvals, runs, repeats, schedules, mainChat, helpers, broadcast, shutdown };
 }

@@ -8,6 +8,13 @@ const BUSY_RETRY_MS = 60_000;
 const KEEP_ENDED_MS = 24 * 60 * 60_000;
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
+/** A chat is still working if it runs, waits on a check-in or has messages queued. */
+export function chatBusy(runs, sessionId) {
+  if (runs.isRunning(sessionId)) return true;
+  const session = runs.load(sessionId);
+  return Boolean(session?.checkIn && !session.checkIn.error) || Boolean(session?.queue?.length);
+}
+
 /**
  * Repeating instructions: start a fresh chat with the same instruction every N minutes
  * until an end time. A new chat starts only once the previous one is idle (no run going,
@@ -93,13 +100,6 @@ export class Repeats {
     this.#timers.set(repeat.id, setTimeout(() => this.#tick(repeat), Math.min(MAX_TIMEOUT_MS, delay)));
   }
 
-  /** The previous chat is still working if it runs, waits on a check-in or has messages queued. */
-  #busy(sessionId) {
-    if (this.runs.isRunning(sessionId)) return true;
-    const session = this.runs.load(sessionId);
-    return Boolean(session?.checkIn && !session.checkIn.error) || Boolean(session?.queue?.length);
-  }
-
   /** Did the previous run ask to stop the repeat? */
   #doneRequested(sessionId) {
     const session = this.runs.load(sessionId);
@@ -115,7 +115,7 @@ export class Repeats {
     if (last && this.#doneRequested(last)) return this.#end(repeat, 'done');
     if (now >= repeat.until) return this.#end(repeat, 'finished');
     if (repeat.nextAt > now) return this.#arm(repeat);
-    if (last && this.#busy(last)) return this.#arm(repeat, Math.min(BUSY_RETRY_MS, repeat.until - now));
+    if (last && chatBusy(this.runs, last)) return this.#arm(repeat, Math.min(BUSY_RETRY_MS, repeat.until - now));
     try {
       this.#launch(repeat);
     } catch (error) {

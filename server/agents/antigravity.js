@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import { startAntigravityAcp } from './antigravity-acp.js';
 import { buildCatalog } from './models.js';
 import { spawnJsonl } from './proc.js';
@@ -74,12 +75,34 @@ function loadModels(command) {
   });
 }
 
+// Plan mode asks before every shell command, even a read, and a refusal ends the turn.
+const READ_ONLY_NOTE = 'In this session every shell command is refused, and one refusal ends your turn with no reply. Do not run commands, git included. Use your file viewing and search tools only, on the files listed below, and write no plan file: your reply is the plan.';
+const MAX_LISTED = 400;
+
+/** Files and recent commits, because Antigravity can only list a folder through the shell. */
+export function projectListing(cwd) {
+  const git = (...args) => execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+  }).split('\n').filter(Boolean);
+  try {
+    const all = git('ls-files', '--cached', '--others', '--exclude-standard');
+    const files = all.length > MAX_LISTED ? all.filter((file) => file.split('/').length <= 2).slice(0, MAX_LISTED) : all;
+    const more = files.length < all.length ? ` (${files.length} of ${all.length}; the rest are deeper or left out)` : '';
+    let commits = [];
+    try { commits = git('log', '--oneline', '-15'); } catch { /* no commits yet */ }
+    return [`Files in ${cwd}${more}:`, ...files, '', 'Recent commits:', ...commits].join('\n');
+  } catch {
+    return [`Files in ${cwd}:`, ...fs.readdirSync(cwd).slice(0, MAX_LISTED)].join('\n');
+  }
+}
+
 export function createAntigravityAdapter(cfg) {
   const command = cfg.command || 'agy';
   let catalogPromise;
   return {
     id: 'antigravity',
     imageMode: 'path',
+    canLead: () => cfg.acp !== false,
     catalog() {
       catalogPromise ??= (cfg.models ? Promise.resolve(cfg.models) : loadModels(command)).then(buildCatalog);
       return catalogPromise;
@@ -88,7 +111,11 @@ export function createAntigravityAdapter(cfg) {
       const { prompt, cwd, addDirs, resumeId, onEvent } = options;
       const model = options.model || cfg.model;
       const effort = options.effort || cfg.effort;
-      if (cfg.acp !== false) return startAntigravityAcp({ ...options, command, mode: cfg.mode, model, effort });
+      if (cfg.acp !== false) {
+        return startAntigravityAcp({ ...options, command, model, effort,
+          ...(options.readOnly ? { mode: 'plan', prompt: `${prompt}\n\n${READ_ONLY_NOTE}\n\n${projectListing(cwd)}` } : { mode: cfg.mode }) });
+      }
+      if (options.readOnly) throw new Error('Planning a scheduled task needs Antigravity in ACP mode.');
       // The stream-json mode has no way to add system instructions, which a /goal message needs.
       if (options.systemContext) throw new Error('Goals need Antigravity in ACP mode.');
       const args = buildAntigravityArgs({ resumeId, model, effort, addDirs });

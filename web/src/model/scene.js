@@ -1,6 +1,7 @@
 import * as THREE from './vendor/three.module.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { STLLoader } from './vendor/STLLoader.js';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { isTap } from './tap.js';
 import { pickPinByRay } from './pin_pick.js';
 
@@ -26,6 +27,8 @@ export function createModelScene(host, { onTap, onPin, onError }) {
   const markers = new THREE.Group();
   scene.add(parts, markers);
   let radius = 100, disposed = false, currentPins = [], mode = 'orbit';
+  // GLB animation: one mixer for the loaded file, one clip active at a time.
+  let mixer = null, clips = [], action = null;
   let renderFrame = null;
   const render = () => {
     if (disposed || renderFrame !== null) return;
@@ -50,6 +53,9 @@ export function createModelScene(host, { onTap, onPin, onError }) {
     render();
   };
   const fit = (direction = 'iso') => {
+    // Skinned meshes are measured in their current pose, which needs bone matrices from before the first render.
+    parts.updateMatrixWorld(true);
+    parts.traverse((o) => { if (o.isSkinnedMesh) { o.skeleton.update(); o.computeBoundingBox(); o.computeBoundingSphere(); } });
     const bounds = new THREE.Box3().setFromObject(parts);
     if (bounds.isEmpty()) return;
     const center = bounds.getCenter(new THREE.Vector3());
@@ -78,12 +84,36 @@ export function createModelScene(host, { onTap, onPin, onError }) {
     render();
   };
   const clearGroup = (group) => {
-    for (const obj of [...group.children]) {
-      obj.geometry?.dispose();
-      obj.material?.map?.dispose();
-      obj.material?.dispose();
-      group.remove(obj);
+    for (const child of [...group.children]) {
+      child.traverse((obj) => {
+        obj.geometry?.dispose();
+        for (const material of [obj.material].flat().filter(Boolean)) {
+          for (const value of Object.values(material)) if (value?.isTexture) value.dispose();
+          material.dispose();
+        }
+      });
+      group.remove(child);
     }
+  };
+  const partOf = (object) => {
+    for (let o = object; o; o = o.parent) if (o.userData.partId) return o.userData.partId;
+    return undefined;
+  };
+  const setClip = (name) => {
+    action?.stop();
+    const clip = clips.find((c) => c.name === name);
+    action = clip ? mixer.clipAction(clip) : null;
+    if (action) { action.play(); action.paused = true; action.time = 0; }
+    mixer?.update(0);
+    render();
+    return clip?.duration ?? 0;
+  };
+  const setTime = (time) => {
+    if (!action) return 0;
+    action.time = Math.max(0, Math.min(time, action.getClip().duration));
+    mixer.update(0);
+    render();
+    return action.time;
   };
   const drawPins = (pins, selected) => {
     currentPins = pins;
@@ -133,11 +163,12 @@ export function createModelScene(host, { onTap, onPin, onError }) {
       pos: markers.localToWorld(new THREE.Vector3(...p.position)), r: radius * 0.022 })));
     if (id) { onPin(id); return; }
     if (mode !== 'pin') return;
-    const hit = raycaster.intersectObjects(parts.children)[0];
+    const hit = raycaster.intersectObjects(parts.children, true).find((h) => h.face);
     if (!hit) return;
     const inverseFrame = parts.matrixWorld.clone().invert();
-    const pin = { partId: hit.object.userData.partId, position: hit.point.clone().applyMatrix4(inverseFrame).toArray(),
+    const pin = { partId: partOf(hit.object), position: hit.point.clone().applyMatrix4(inverseFrame).toArray(),
       normal: hit.face.normal.clone().transformDirection(hit.object.matrixWorld).transformDirection(inverseFrame).normalize().toArray(), camera: cameraView() };
+    if (action) pin.animation = { clip: action.getClip().name, time: action.time };
     onTap(pin);
   };
   const cancel = () => { activePointers.clear(); gesture = null; };
@@ -150,6 +181,7 @@ export function createModelScene(host, { onTap, onPin, onError }) {
   return {
     async load(model, base, signal) {
       clearGroup(parts);
+      mixer = null; clips = []; action = null;
       for (const group of [parts, markers]) {
         group.matrixAutoUpdate = false;
         if (model.displayTransform) group.matrix.set(...model.displayTransform);
@@ -158,6 +190,18 @@ export function createModelScene(host, { onTap, onPin, onError }) {
       }
       // Sequential fetches limit memory spikes on older tablets.
       for (const part of model.parts) {
+        if (model.format === 'glb') {
+          const res = await fetch(`${base}/parts/${part.id}`, { signal });
+          if (!res.ok) throw new Error(`Could not load ${part.name} (${res.status})`);
+          const buffer = await res.arrayBuffer();
+          if (disposed || signal.aborted) return;
+          const gltf = await new GLTFLoader().parseAsync(buffer, '');
+          if (disposed || signal.aborted) return;
+          gltf.scene.userData.partId = part.id;
+          parts.add(gltf.scene);
+          if (gltf.animations.length) { mixer = new THREE.AnimationMixer(gltf.scene); clips = gltf.animations; setClip(clips[0].name); }
+          continue;
+        }
         const res = await fetch(`${base}/parts/${part.id}`, { signal });
         if (!res.ok) throw new Error(`Could not load ${part.name} (${res.status})`);
         const buffer = await res.arrayBuffer();
@@ -176,7 +220,18 @@ export function createModelScene(host, { onTap, onPin, onError }) {
     },
     setMode(value) { mode = value; },
     setTheme(theme) { scene.background.set(BACKGROUND[theme] ?? BACKGROUND.dark); render(); },
-    drawPins, restore, fit,
+    drawPins, restore, fit, setClip, setTime,
+    /** Clip names and lengths in seconds; empty for STL and still GLBs. */
+    clips() { return clips.map((c) => ({ name: c.name, duration: c.duration })); },
+    /** Plays the active clip forward by seconds, looping. Returns the new time. */
+    advance(seconds) {
+      if (!action) return 0;
+      const duration = action.getClip().duration;
+      action.time = duration > 0 ? (action.time + seconds) % duration : 0;
+      mixer.update(0);
+      render();
+      return action.time;
+    },
     capture() { renderer.render(scene, camera); return renderer.domElement.toDataURL('image/png'); },
     dispose() {
       disposed = true;

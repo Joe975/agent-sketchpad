@@ -8,6 +8,7 @@ import readline from 'node:readline';
 import WebSocket from 'ws';
 import { createAntigravityAdapter, parseAntigravityLine } from '../server/agents/antigravity.js';
 import { createServer } from '../server/app.js';
+import { Uploads } from '../server/uploads.js';
 import { DEFAULTS, loadConfig, ROOT } from '../server/config.js';
 import { chatRef } from '../shared/chat-ref.js';
 
@@ -482,6 +483,48 @@ test('uploaded files are saved, listed on the turn, passed to the agent, and ser
   assert.equal(file.headers.get('x-content-type-options'), 'nosniff');
   const bad = await api(`/api/sessions/${s.id}/turns`, { method: 'POST', body: JSON.stringify({ attachments: [{ name: 'x', data: 'nope' }] }) });
   assert.equal(bad.status, 400);
+});
+
+test('a large file streams in on its own, then moves into the chat with its message', async () => {
+  const s = await json('/api/sessions', { method: 'POST', body: JSON.stringify({ projectId: 'scratch', agent: 'echo' }) });
+  // Bigger than the 25 MB a message can carry inline.
+  const clip = Buffer.alloc(30 * 1024 * 1024, 7);
+  const upload = (body) => api('/api/uploads', { method: 'POST', headers: { ...headers, 'content-type': 'application/octet-stream' }, body });
+  const send = (action, attachments) => api(`/api/sessions/${s.id}/${action}`, { method: 'POST', body: JSON.stringify({ attachments }) });
+  const staged = () => fs.readdirSync(path.join(ctx.store.dataDir, 'uploads'));
+
+  assert.equal((await upload(Buffer.alloc(0))).status, 400);
+  assert.deepEqual(staged(), [], 'a failed upload leaves nothing behind');
+  const first = await (await upload(clip)).json();
+  const second = await (await upload(Buffer.from('second'))).json();
+  const item = { name: 'holiday.MP4', upload: first.upload };
+  assert.equal((await send('turns', [item, item])).status, 400);
+  for (const bad of ['missing', '../sessions', 7]) assert.equal((await send('turns', [{ name: 'x.mp4', upload: bad }])).status, 404);
+
+  const res = await send('turns', [item]);
+  assert.equal(res.status, 201);
+  const [file] = (await res.json()).userTurn.files;
+  assert.equal(file.name, 'holiday.MP4');
+  assert.match(file.file, /^upload-[a-z0-9-]+\.mp4$/);
+  assert.equal(fs.statSync(ctx.store.filePath(s.id, file.file)).size, clip.length);
+  assert.equal((await send('queue', [{ name: 'next.webm', upload: second.upload }])).status, 201);
+  assert.deepEqual(staged(), []);
+  await ctx.runs.idle(s.id);
+  assert.equal((await send('queue', [item])).status, 404, 'an upload is sent once');
+});
+
+test('uploads nobody sent are removed after a day', (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-uploads-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const dir = path.join(dataDir, 'uploads');
+  fs.mkdirSync(dir);
+  for (const [name, hours] of [['old', 25], ['recent', 23]]) {
+    const at = new Date(Date.now() - hours * 3600_000);
+    fs.writeFileSync(path.join(dir, name), 'x');
+    fs.utimesSync(path.join(dir, name), at, at);
+  }
+  new Uploads(dataDir);
+  assert.deepEqual(fs.readdirSync(dir), ['recent']);
 });
 
 test('a pasted chat reference gives the agent that chat\'s title and history path', async (t) => {

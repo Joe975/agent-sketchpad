@@ -6,6 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { ROOT } from '../server/config.js';
 import { findOpenSsl } from '../server/openssl.js';
 
+const phone = process.argv[3] === '--phone';
+const device = phone ? 'phone' : 'tablet';
 const origin = process.argv[2];
 const url = new URL(origin);
 if (url.origin !== origin || url.protocol !== 'https:' || isIP(url.hostname) !== 4) {
@@ -14,7 +16,7 @@ if (url.origin !== origin || url.protocol !== 'https:' || isIP(url.hostname) !==
 const openssl = findOpenSsl();
 const data = path.join(ROOT, 'data');
 fs.mkdirSync(data, { recursive: true });
-const out = fs.mkdtempSync(path.join(data, 'tablet-enrollment-'));
+const out = fs.mkdtempSync(path.join(data, device + '-enrollment-'));
 const file = (name) => path.join(out, name);
 const run = (...args) => execFileSync(openssl, args, { cwd: out, stdio: 'pipe', windowsHide: true });
 const write = (name, content) => fs.writeFileSync(file(name), content, { mode: 0o600, flag: 'wx' });
@@ -40,19 +42,22 @@ try {
     '[req]', 'distinguished_name=dn', 'x509_extensions=ca', '[dn]', '[ca]',
     'basicConstraints=critical,CA:TRUE,pathlen:0', 'keyUsage=critical,keyCertSign,cRLSign', 'subjectKeyIdentifier=hash', '',
   ].join('\n'));
-  makeCa('server-ca', 'Sketchpad Site CA');
-  makeCa('tablet-ca', 'Sketchpad Tablet Client CA');
-  makeLeaf('server', 'Sketchpad Server', 'server-ca', ['extendedKeyUsage=serverAuth', `subjectAltName=IP:${url.hostname}`]);
-  makeLeaf('tablet', 'Sketchpad Tablet', 'tablet-ca', ['extendedKeyUsage=clientAuth']);
-  run('verify', '-purpose', 'sslserver', '-verify_ip', url.hostname, '-CAfile', 'server-ca.pem', 'server.pem');
+  if (!phone) {
+    makeCa('server-ca', 'Sketchpad Site CA');
+    makeLeaf('server', 'Sketchpad Server', 'server-ca', ['extendedKeyUsage=serverAuth', `subjectAltName=IP:${url.hostname}`]);
+    run('verify', '-purpose', 'sslserver', '-verify_ip', url.hostname, '-CAfile', 'server-ca.pem', 'server.pem');
+    run('x509', '-in', 'server-ca.pem', '-outform', 'DER', '-out', 'Sketchpad-site-ca.cer');
+  }
+  makeCa('tablet-ca', phone ? 'Sketchpad Phone Client CA' : 'Sketchpad Tablet Client CA');
+  makeLeaf('tablet', phone ? 'Sketchpad Android Phone' : 'Sketchpad Tablet', 'tablet-ca', ['extendedKeyUsage=clientAuth']);
   run('verify', '-purpose', 'sslclient', '-CAfile', 'tablet-ca.pem', 'tablet.pem');
-  run('x509', '-in', 'server-ca.pem', '-outform', 'DER', '-out', 'Sketchpad-site-ca.cer');
-  write('import-password.txt', randomBytes(6).toString('hex') + '\n');
+  write('import-password.txt', randomBytes(10).toString('hex') + '\n');
   run('pkcs12', '-export', '-in', 'tablet.pem', '-inkey', 'tablet.key', '-certfile', 'tablet-ca.pem',
-    '-name', 'Sketchpad tablet', '-keypbe', 'AES-256-CBC', '-certpbe', 'AES-256-CBC', '-macalg', 'sha256',
-    '-passout', 'file:import-password.txt', '-out', 'Sketchpad-tablet.p12');
-  write('tablet-config.json', JSON.stringify({
-    origin, cert: file('server.pem'), key: file('server.key'), clientCa: file('tablet-ca.pem'), tabletCert: file('tablet.pem'),
+    '-name', 'Sketchpad ' + device, '-keypbe', 'AES-256-CBC', '-certpbe', 'AES-256-CBC', '-macalg', 'sha256',
+    '-passout', 'file:import-password.txt', '-out', 'Sketchpad-' + device + '.p12');
+  write(device + '-config.json', JSON.stringify({
+    ...(!phone && { origin, cert: file('server.pem'), key: file('server.key') }),
+    clientCa: file('tablet-ca.pem'), tabletCert: file('tablet.pem'),
   }, null, 2) + '\n');
   console.log(out);
 } finally {

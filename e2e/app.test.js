@@ -11,6 +11,7 @@ import { loadConfig, ROOT } from '../server/config.js';
 import { createEchoAdapter } from '../server/agents/echo.js';
 import { openLeases } from '../server/leases.js';
 import { tabletFixture } from '../test/helpers/tablet-fixture.js';
+import { makeGlb } from '../test/helpers/glb.js';
 
 const ARTIFACTS = path.join(ROOT, 'e2e', 'artifacts');
 const WEB_DIST = process.env.SKETCHPAD_TEST_WEB_DIST ?? path.join(ROOT, 'web', 'dist');
@@ -32,6 +33,10 @@ before(async () => {
   assert.ok(fs.existsSync(path.join(WEB_DIST, 'index.html')), 'run `npm run build` first');
   fs.mkdirSync(ARTIFACTS, { recursive: true });
   const parts = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-model-project-'));
+  fs.mkdirSync(path.join(parts, 'assets'));
+  fs.writeFileSync(path.join(parts, 'assets', 'crate.glb'), makeGlb());
+  fs.mkdirSync(path.join(parts, 'footage'));
+  fs.copyFileSync(path.join(ROOT, 'test', 'fixtures', 'clip.webm'), path.join(parts, 'footage', 'walk.webm'));
   const config = loadConfig({
     file: null,
     overrides: {
@@ -403,6 +408,9 @@ test('certificate-paired tablet restores projects and conversations through URL 
     await page.getByRole('button', { name: 'demo', exact: true }).click();
     await page.getByRole('heading', { name: 'Build status' }).waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, 'projects-phone.png') });
+    const labels = await page.locator('[data-kind=subscription] .usage-reading > span:first-child')
+      .evaluateAll(nodes => nodes.map(node => node.scrollWidth <= node.clientWidth));
+    assert.deepEqual(labels, [true, true, true]);
 
     const activity = page.locator('.project-detail .project-activity').first();
     await page.getByRole('button', { name: 'Flag Update the prototype notes' }).click();
@@ -445,6 +453,70 @@ test('certificate-paired tablet restores projects and conversations through URL 
     await page.screenshot({ path: path.join(ARTIFACTS, 'project-repeat-list.png') });
     await repeating.getByRole('button', { name: 'Stop' }).click();
     await repeating.getByText('Ended after 1 run: stopped').waitFor();
+  } finally {
+    await context.close();
+  }
+});
+
+test('a scheduled task is planned at once, takes answers, runs, and fits a phone', async (t) => {
+  const secure = await tabletFixture(t, { webDist: WEB_DIST });
+  const certificate = [{ origin: secure.origin, certPath: secure.file('tablet.pem'), keyPath: secure.file('tablet.key') }];
+  const context = await browser.newContext({ ...TABLET, ignoreHTTPSErrors: true, clientCertificates: certificate });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    await page.goto(`${secure.origin}/?view=projects&project=demo`);
+    await page.getByLabel('What should the agent do in demo?').fill('Tidy the bench notes');
+    const run = page.getByRole('combobox', { name: 'Run', exact: true });
+    await run.selectOption('once');
+    assert.match(await page.getByLabel('Run at').inputValue(), /T06:00$/);
+    await run.selectOption('recurring');
+    await page.getByRole('combobox', { name: 'Days' }).selectOption('chosen');
+    await page.getByRole('button', { name: 'Sat', exact: true }).click();
+    await page.getByRole('button', { name: 'Schedule', exact: true }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'schedule-form.png') });
+    await page.getByRole('button', { name: 'Schedule', exact: true }).click();
+
+    const card = page.getByRole('article', { name: 'Scheduled: Tidy the bench notes' });
+    await card.getByText('1 question', { exact: true }).waitFor();
+    await card.getByText(/Mon, Tue, Wed, Thu, Fri, Sat at 6:00/).waitFor();
+    await card.getByText("If you don't answer: The newest ones.").waitFor();
+    assert.equal(await page.locator('.view-count').innerText(), '1');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'schedule-card.png') });
+
+    await card.getByLabel(/Which notes come first/).fill('The oldest');
+    await card.getByRole('button', { name: 'Save answers' }).click();
+    await page.locator('.view-count').waitFor({ state: 'detached' });
+    assert.equal(secure.schedules.list()[0].plan.questions[0].answer, 'The oldest');
+
+    await card.getByText('Plan', { exact: true }).click();
+    await card.getByRole('button', { name: 'Edit plan' }).click();
+    await card.getByRole('textbox', { name: 'Plan', exact: true }).fill('1. Only the oldest notes');
+    await card.getByRole('button', { name: 'Save plan' }).click();
+    await card.getByText('Plan (edited by you)').waitFor();
+    await card.getByRole('button', { name: 'Run now' }).click();
+    await card.getByText('Echo: Tidy the bench notes').waitFor();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'schedule-ran.png'), fullPage: true });
+
+    // The planning chat shows the same card, so an answer can go in from either place.
+    await card.getByRole('button', { name: 'Planning chat' }).click();
+    await page.getByText('Planning a scheduled task').waitFor();
+    await page.getByRole('article', { name: 'Scheduled: Tidy the bench notes' }).waitFor();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'schedule-chat.png') });
+
+    const { id } = secure.schedules.list()[0];
+    secure.schedules.replan(id);
+    await secure.runs.idle(secure.schedules.get(id).plan.sessionId);
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto(`${secure.origin}/?view=projects&project=demo`);
+    await card.getByText('1 question', { exact: true }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scrolling on a phone');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'schedule-phone.png') });
+
+    page.once('dialog', (dialog) => dialog.accept());
+    await card.getByRole('button', { name: 'Cancel task' }).click();
+    await card.waitFor({ state: 'detached' });
+    assert.deepEqual(secure.schedules.list(), []);
   } finally {
     await context.close();
   }
@@ -503,7 +575,7 @@ test('sketch, send, see reply, annotate it, send revision, approve a tool', asyn
   await page.locator('.excalidraw canvas.interactive').waitFor();
   await page.waitForTimeout(500);
 
-  await draw(page, [[150, 200], [300, 260], [420, 180], [520, 320]]);
+  await draw(page, [[400, 200], [550, 260], [670, 180], [770, 320]]); // clear of Excalidraw's tool panel
   await page.getByRole('button', { name: /^Send$/ }).click();
   await page.locator('.preview img').waitFor();
   await page.locator('.sheet textarea').fill('make a box');
@@ -529,7 +601,7 @@ test('sketch, send, see reply, annotate it, send revision, approve a tool', asyn
   // Annotate the reply image and send a revision; the agent resumes its conversation.
   await page.getByRole('button', { name: /Annotate image/ }).click();
   await page.waitForTimeout(800);
-  await draw(page, [[200, 200], [260, 260]]);
+  await draw(page, [[450, 200], [510, 260]]);
   await page.getByRole('button', { name: /^Send$/ }).click();
   await page.locator('.sheet textarea').fill('now red');
   assert.equal(await page.getByRole('dialog', { name: 'Send to agent' }).getByLabel('Effort', { exact: true }).inputValue(),
@@ -555,6 +627,20 @@ test('sketch, send, see reply, annotate it, send revision, approve a tool', asyn
   assert.deepEqual(ctx.store.getSession(sessionId).turns.at(-2).images, []);
   await page.screenshot({ path: path.join(ARTIFACTS, 'final.png') });
 
+  // Controlling an app: a single Allow and no Always allow. Plain HTTP mode saves no rule, so the next reply asks again.
+  for (const first of [true, false]) {
+    await page.getByRole('alertdialog').waitFor({ state: 'detached' });
+    await reply.fill(`print ${first ? 'one' : 'two'} [app]`);
+    await page.getByRole('button', { name: 'Reply', exact: true }).click();
+    const card = page.getByRole('alertdialog');
+    await card.getByRole('heading', { name: /wants to control Paint on the PC/ }).waitFor();
+    await card.getByText('This holds until the current reply ends.', { exact: false }).waitFor();
+    assert.equal(await card.getByRole('button', { name: 'Always allow' }).count(), 0);
+    await page.screenshot({ path: path.join(ARTIFACTS, 'approval-app.png') });
+    await card.getByRole('button', { name: 'Allow', exact: true }).click();
+    await page.getByText(`Echo (app allowed): print ${first ? 'one' : 'two'} [app]`).waitFor();
+  }
+
   // Goal sends the message as a /goal; a goal needs text, and the toggle resets after sending.
   const goalToggle = page.getByRole('button', { name: 'Goal', exact: true });
   await reply.fill('');
@@ -574,8 +660,8 @@ test('sketch, send, see reply, annotate it, send revision, approve a tool', asyn
 
   // History survives a reload.
   await page.reload();
-  await page.locator('.turn.agent').nth(3).waitFor();
-  assert.equal(await page.locator('.turn.agent').count(), 4);
+  await page.locator('.turn.agent').nth(5).waitFor();
+  assert.equal(await page.locator('.turn.agent').count(), 6);
   assert.deepEqual(errors, []);
   await context.close();
 });
@@ -589,6 +675,113 @@ test('portrait phone-size layout still works', async () => {
   await page.getByRole('button', { name: 'Replies' }).click();
   await page.locator('.panel').waitFor();
   await page.screenshot({ path: path.join(ARTIFACTS, 'portrait.png') });
+  await context.close();
+});
+
+test('on a wide screen Replies spans the full width and leaves the sketch its full width too', async () => {
+  const session = ctx.store.createSession({ title: 'Wide chat', projectId: 'scratch', agent: 'echo' });
+  ctx.runs.submit(session.id, { text: 'Start here' });
+  await ctx.runs.idle(session.id);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true });
+  const page = await context.newPage();
+  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await page.locator('.excalidraw canvas.interactive').waitFor();
+  await page.goto(`${base}/?view=sketch&session=${session.id}&replies=1`);
+  const box = (selector) => page.locator(selector).boundingBox();
+  await page.locator('.turn.agent').waitFor();
+  const panel = await box('.panel');
+  assert.deepEqual([panel.x, panel.width, panel.y + panel.height], [0, 1280, 800]);
+  assert.equal((await box('.canvas')).width, 1280);
+  await page.screenshot({ path: path.join(ARTIFACTS, 'replies-wide.png') });
+
+  // A height dragged in portrait is taller than this screen: the grip has to stay on it.
+  await page.evaluate(() => localStorage.setItem('sketchpad.sheetHeight', '1100'));
+  await page.reload();
+  await page.locator('.turn.agent').waitFor();
+  assert.ok((await box('.sheet-grip')).y > (await box('.workspace')).y, 'grip is reachable');
+  await page.evaluate(() => localStorage.removeItem('sketchpad.sheetHeight'));
+  await page.reload();
+  await page.locator('.turn.agent').waitFor();
+
+  // Keyboard open in landscape: the sheet takes what is left.
+  await page.setViewportSize({ width: 1280, height: 380 });
+  await assertReplyFitsViewport(page, { inline: true });
+  await page.screenshot({ path: path.join(ARTIFACTS, 'replies-wide-keyboard.png') });
+  const thread = (await box('.panel .thread')).height;
+  assert.ok(thread >= 150, `thread is ${thread}px`);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // The sheet would cover a model, so opening Models puts it away.
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await page.locator('.panel').waitFor({ state: 'hidden' });
+  await context.close();
+});
+
+test('Replies docks at a side when dragged there, resizes, and goes back to the bottom', async () => {
+  const session = ctx.store.createSession({ title: 'Docked chat', projectId: 'scratch', agent: 'echo' });
+  ctx.runs.submit(session.id, { text: 'Start here' });
+  await ctx.runs.idle(session.id);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true });
+  const page = await context.newPage();
+  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await page.locator('.excalidraw canvas.interactive').waitFor();
+  await page.goto(`${base}/?view=sketch&session=${session.id}&replies=1`);
+  await page.locator('.turn.agent').waitFor();
+  const box = (selector) => page.locator(selector).boundingBox();
+  const drag = async (grip, x, y, { shot } = {}) => {
+    const from = await box(`${grip} span`);
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 8 });
+    if (shot) await page.screenshot({ path: path.join(ARTIFACTS, shot) });
+    await page.mouse.up();
+  };
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) <= 12, `${actual} is not about ${expected}`);
+
+  await drag('.sheet-grip', 1260, 400, { shot: 'dock-hint.png' });
+  await page.locator('.panel.dock-right').waitFor();
+  assert.equal(await page.locator('.dock-hint').count(), 0);
+  let panel = await box('.panel'), canvas = await box('.canvas');
+  assert.deepEqual([panel.x + panel.width, canvas.x, canvas.width], [1280, 0, 1280 - panel.width]);
+  assert.equal(panel.y + panel.height, 800);
+
+  // The inner edge sets the width, and leaves some sketch however far it goes.
+  await drag('.sheet-grip-side', 610, 400);
+  near((await box('.panel')).width, 680);
+  await page.screenshot({ path: path.join(ARTIFACTS, 'dock-right.png') });
+  await drag('.sheet-grip-side', 5, 400);
+  assert.equal((await box('.panel')).width, 1040);
+  await drag('.sheet-grip-side', 790, 400);
+
+  // Side by side, a model doesn't need the chat out of the way.
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await page.locator('.models-workspace').waitFor();
+  assert.equal(await page.locator('.panel.dock-right').count(), 1);
+  await page.getByRole('button', { name: 'Sketch', exact: true }).click();
+
+  await drag('.sheet-grip', 15, 400);
+  await page.locator('.panel.dock-left').waitFor();
+  panel = await box('.panel'); canvas = await box('.canvas');
+  assert.deepEqual([panel.x, canvas.x], [0, panel.width]);
+  near(panel.width, 500);
+  await page.screenshot({ path: path.join(ARTIFACTS, 'dock-left.png') });
+
+  await page.reload();
+  await page.locator('.panel.dock-left').waitFor();
+  near((await box('.panel')).width, 500);
+
+  // Too narrow for a column: the sheet is back until there is room again.
+  await page.setViewportSize({ width: 800, height: 1200 });
+  await page.locator('.panel.dock-bottom').waitFor();
+  assert.equal((await box('.panel')).width, 800);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.locator('.panel.dock-left').waitFor();
+
+  await drag('.sheet-grip', 640, 780);
+  await page.locator('.panel.dock-bottom').waitFor();
+  assert.equal((await box('.panel')).width, 1280);
+  await drag('.sheet-grip', 640, 250);
+  near((await box('.panel')).y, 240);
   await context.close();
 });
 
@@ -782,7 +975,9 @@ test('the example assembly supports pins, capture, agent feedback and saved note
   assert.equal(ctx.store.getSession(sessionId).turns[0].modelReview.pins[0].comment, 'Move this anchor outward');
   assert.equal(ctx.store.getSession(sessionId).turns[0].images.length, 1);
   await page.reload();
-  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  // The chat opened by sending stays open over the model until Replies is tapped.
+  await page.locator('.turn.agent .md', { hasText: 'Echo: Fix the anchor' }).waitFor();
+  await page.getByRole('button', { name: 'Replies', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.model-tools button:nth-child(2)')?.disabled);
   await page.locator('.model-pin-tabs button').first().click();
   assert.equal(await page.getByLabel('Pin comment').inputValue(), 'Move this anchor outward');
@@ -813,18 +1008,19 @@ test('model controls fit a 390px phone and support touch orbit without adding pi
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const box = await page.locator('.model-viewport canvas').boundingBox();
   assert.ok(box.height >= 180);
+  const pins = await page.locator('.model-pin-tabs button').count(); // another test may have saved one
   await page.getByRole('button', { name: 'Add pin', exact: true }).click();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 + 70, box.y + box.height / 2 + 30, { steps: 10 });
   await page.mouse.up();
-  assert.equal(await page.locator('.model-pin-tabs button').count(), 1, 'only the saved tablet pin is present');
+  assert.equal(await page.locator('.model-pin-tabs button').count(), pins, 'orbiting does not add a pin');
   const client = await context.newCDPSession(page);
   const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
   await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx - 25, y: cy, id: 0 }, { x: cx + 25, y: cy, id: 1 }] });
   await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx - 50, y: cy, id: 0 }, { x: cx + 50, y: cy, id: 1 }] });
   await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  assert.equal(await page.locator('.model-pin-tabs button').count(), 1, 'pinch does not add a pin');
+  assert.equal(await page.locator('.model-pin-tabs button').count(), pins, 'pinch does not add a pin');
   await page.screenshot({ path: path.join(ARTIFACTS, 'model-phone.png') });
   await context.close();
 });
@@ -850,4 +1046,448 @@ test('Check in now sends a booked check-in straight away', async (t) => {
   await ctx.runs.idle(session.id);
   assert.equal(ctx.store.getSession(session.id).checkIn, undefined);
   await page.locator('.check-in').waitFor({ state: 'detached' });
+});
+
+test('a textured, animated GLB plays, pauses and keeps the pose a pin was placed on', async () => {
+  const context = await browser.newContext(TABLET);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const fresh = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Crate review' });
+  await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), fresh.id);
+  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  await page.locator('.model-file-list button', { hasText: 'assets/crate.glb' }).click();
+  await page.waitForFunction(() => !document.querySelector('.model-tools button:nth-child(2)')?.disabled);
+  await page.locator('.model-caption', { hasText: 'crate · m · Y up' }).waitFor();
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const time = page.getByTestId('clip-time');
+  assert.equal(await time.textContent(), '0.00 s');
+  // The embedded texture is drawn: the box shows its orange squares, not a flat material colour.
+  const orange = await page.locator('.model-viewport canvas').evaluate((canvas) => {
+    const copy = document.createElement('canvas');
+    copy.width = canvas.width; copy.height = canvas.height;
+    const g = copy.getContext('2d');
+    g.drawImage(canvas, 0, 0);
+    const { data } = g.getImageData(0, 0, copy.width, copy.height);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 16) if (data[i] > 140 && data[i + 1] > 50 && data[i + 1] < 150 && data[i + 2] < 90) count++;
+    return count;
+  });
+  assert.ok(orange > 200, `texture visible (${orange} orange samples)`);
+
+  await page.screenshot({ path: path.join(ARTIFACTS, 'glb-tablet.png') });
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.waitForFunction(() => parseFloat(document.querySelector('[data-testid=clip-time]').textContent) > 0.2);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const paused = await time.textContent();
+  await page.waitForTimeout(250);
+  assert.equal(await time.textContent(), paused, 'pause holds the pose');
+
+  await page.getByRole('slider', { name: 'Animation time' }).fill('0.5');
+  assert.equal(await time.textContent(), '0.50 s');
+  await page.getByRole('button', { name: 'Add pin', exact: true }).click();
+  const box = await page.locator('.model-viewport canvas').boundingBox();
+  await page.touchscreen.tap(box.x + box.width * .5, box.y + box.height * .5);
+  await page.getByLabel('Pin comment').fill('Round this corner');
+  assert.match(await page.locator('.model-pin-editor p').textContent(), /m in the GLB frame\) · saved at Turn 0\.50 s/);
+  await page.getByRole('button', { name: 'Save notes', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: 'Notes saved' }).waitFor();
+  await page.screenshot({ path: path.join(ARTIFACTS, 'glb-pin.png') });
+
+  await page.getByRole('slider', { name: 'Animation time' }).fill('0');
+  await page.locator('.model-pin-tabs button').first().click();
+  assert.equal(await time.textContent(), '0.50 s', 'choosing the pin returns to its pose');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('a project video plays, takes a range note with a marked spot and a still, and sends the notes', async () => {
+  const context = await browser.newContext(TABLET);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const fresh = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Walk review' });
+  await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), fresh.id);
+  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await page.getByRole('button', { name: 'Videos', exact: true }).click();
+  await page.locator('.model-file-list button', { hasText: 'footage/walk.webm' }).click();
+  const play = page.getByRole('button', { name: 'Play', exact: true });
+  await page.waitForFunction(() => {
+    const button = [...document.querySelectorAll('.video-tools button')].find((b) => b.textContent === 'Play');
+    return button && !button.disabled;
+  });
+  const time = page.getByTestId('video-time');
+  assert.equal(await time.textContent(), '0:00.00');
+
+  await play.click();
+  await page.waitForFunction(() => document.querySelector('[data-testid=video-time]').textContent > '0:00.30');
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+  await page.waitForTimeout(100); // the player reports its settled position just after pausing
+  const paused = await time.textContent();
+  await page.waitForTimeout(300);
+  assert.equal(await time.textContent(), paused, 'pause holds the frame');
+
+  const slider = page.getByRole('slider', { name: 'Video time' });
+  await slider.fill('1');
+  await page.locator('[data-testid=video-time]', { hasText: '0:01.00' }).waitFor();
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await page.getByLabel('Note comment').fill('Foot slides on this step');
+  assert.equal(await page.getByTestId('note-time').textContent(), 'At 0:01.00');
+  // Tap the picture a quarter in and three quarters down to mark the spot.
+  const frame = await page.getByTestId('video-frame').boundingBox();
+  await page.touchscreen.tap(frame.x + frame.width * .25, frame.y + frame.height * .75);
+  await page.locator('.video-spot').waitFor();
+  assert.match(await page.getByTestId('note-time').textContent(), /spot marked/);
+
+  await slider.fill('2');
+  await page.locator('[data-testid=video-time]', { hasText: '0:02.00' }).waitFor();
+  await page.getByRole('button', { name: 'End here', exact: true }).click();
+  assert.match(await page.getByTestId('note-time').textContent(), /^0:01\.00 to 0:02\.00/);
+  await page.getByRole('status').filter({ hasText: 'Notes saved' }).waitFor();
+  const video = ctx.runs.videos.list(fresh).find((v) => v.description === 'footage/walk.webm');
+  await page.waitForFunction(() => document.querySelector('.video-mark.range'));
+  const review = ctx.runs.videos.review(fresh, video);
+  assert.equal(review.notes.length, 1);
+  const [note] = review.notes;
+  assert.equal(note.start, 1); assert.equal(note.end, 2);
+  assert.ok(Math.abs(note.x - .25) < .02 && Math.abs(note.y - .75) < .02, `spot at ${note.x}, ${note.y}`);
+  assert.ok(note.hasStill, 'a still of the paused frame was saved');
+  const still = fs.readFileSync(ctx.runs.videos.stillPath(fresh, video, note.id));
+  assert.ok(still.length > 1000 && still[0] === 0xff && still[1] === 0xd8, 'the still is a real JPEG');
+  await page.screenshot({ path: path.join(ARTIFACTS, 'video-note.png') });
+
+  // Choosing the note returns to its start frame.
+  await slider.fill('0');
+  await page.locator('[data-testid=video-time]', { hasText: '0:00.00' }).waitFor();
+  await page.locator('.model-pin-tabs button').first().click();
+  await page.locator('[data-testid=video-time]', { hasText: '0:01.00' }).waitFor();
+
+  await page.getByRole('button', { name: /^Send$/ }).click();
+  await page.locator('.review-attachment', { hasText: 'Include walk and its notes' }).waitFor();
+  await page.locator('.sheet textarea').fill('Fix the foot slide');
+  await page.locator('.sheet .btn.primary').click();
+  await page.locator('.turn.agent .md', { hasText: 'Echo: Fix the foot slide' }).waitFor();
+  await page.locator('.turn-model-review', { hasText: '1 video note' }).waitFor();
+  const sent = ctx.store.getSession(fresh.id).turns[0].videoReview;
+  const snapshot = JSON.parse(fs.readFileSync(ctx.store.filePath(fresh.id, sent.snapshotFile)));
+  assert.equal(snapshot.notes[0].comment, 'Foot slides on this step');
+  assert.ok(fs.existsSync(snapshot.notes[0].still));
+  assert.equal(snapshot.currentTime, 1);
+  assert.ok(Math.abs(snapshot.duration - 3) < .1, `duration ${snapshot.duration}`);
+  await page.screenshot({ path: path.join(ARTIFACTS, 'video-sent.png') });
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('a clip uploaded from the tablet opens in Videos', async () => {
+  const context = await browser.newContext(TABLET);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const fresh = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Upload review' });
+  await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), fresh.id);
+  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await page.getByRole('button', { name: 'Videos', exact: true }).click();
+  await page.getByLabel('Upload a video file').setInputFiles(path.join(ROOT, 'test', 'fixtures', 'clip.webm'));
+  await page.locator('.video-stage .model-caption', { hasText: /^clip-/ }).waitFor();
+  await page.waitForFunction(() => document.querySelector('.video-stage video')?.readyState >= 1);
+  assert.equal(await page.locator('.video-timeline output.muted').textContent(), '0:03.00');
+  assert.equal(ctx.store.getSession(fresh.id).reviewVideoId, (await page.getByLabel('Video', { exact: true }).inputValue()));
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('the camera button takes a photo or picks from the gallery, for messages and the sketch', async () => {
+  const context = await browser.newContext(TABLET);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const session = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Photo test' });
+  await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), session.id);
+  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await page.locator('.excalidraw canvas.interactive').waitFor();
+  const photo = { name: 'image.jpg', mimeType: 'image/jpeg', buffer: await page.screenshot({ type: 'jpeg' }) };
+
+  const header = page.locator('.topbar');
+  /** Tap the camera button, check the menu is on screen, choose, and return the file chooser it opened. */
+  const choose = async (scope, name, choice, shot) => {
+    await scope.getByRole('button', { name, exact: true }).click();
+    const menu = page.locator('.photo-menu');
+    const box = await menu.boundingBox(), view = page.viewportSize();
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= view.width && box.y + box.height <= view.height, JSON.stringify(box));
+    if (shot) await page.screenshot({ path: path.join(ARTIFACTS, shot) });
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), menu.getByRole('button', { name: choice }).click()]);
+    await menu.waitFor({ state: 'detached' });
+    const input = chooser.element();
+    // Messages take clips from the gallery too. The canvas only takes pictures.
+    assert.equal(await input.getAttribute('accept'), choice === 'Gallery' && scope !== header ? 'image/*,video/*' : 'image/*');
+    assert.equal(await input.getAttribute('capture'), choice === 'Take photo' ? 'environment' : null);
+    return chooser;
+  };
+
+  // Top bar: the photo lands on the canvas.
+  await (await choose(header, 'Add a photo to the sketch', 'Take photo', 'photo-menu-sketch.png')).setFiles(photo);
+  await page.waitForTimeout(2000); // autosave
+  assert.deepEqual(ctx.store.getScene(session.id).elements.map((e) => e.type), ['image']);
+
+  // Send sheet: a snap and two gallery pictures. Backdrop tap closes only the menu.
+  await page.getByRole('button', { name: /^Send$/ }).click();
+  const sheet = page.getByRole('dialog', { name: 'Send to agent' });
+  await sheet.getByRole('button', { name: 'Add a photo or video', exact: true }).click();
+  await page.mouse.click(5, 5);
+  await page.locator('.photo-menu').waitFor({ state: 'detached' });
+  assert.equal(await sheet.count(), 1, 'sheet stays open');
+  await (await choose(sheet, 'Add a photo or video', 'Take photo', 'photo-menu-send.png')).setFiles(photo);
+  const gallery = await choose(sheet, 'Add a photo or video', 'Gallery');
+  assert.equal(gallery.isMultiple(), true);
+  await gallery.setFiles([{ ...photo, name: 'bench.jpg' }, { ...photo, name: 'mount.jpg' }]);
+  await sheet.locator('.attach-chip').nth(2).waitFor();
+  await sheet.locator('textarea').fill('look at these');
+  await sheet.locator('.btn.primary').click();
+  await page.locator('.turn.agent .md', { hasText: 'Echo: look at these' }).waitFor({ timeout: 10_000 });
+  const names = ctx.store.getSession(session.id).turns[0].files.map((f) => f.name);
+  assert.match(names[0], /^photo-\d+\.jpg$/);
+  assert.deepEqual(names.slice(1), ['bench.jpg', 'mount.jpg']);
+
+  // Reply box, on a tablet and on phones: every button still shares one row.
+  const reply = page.locator('.reply-form');
+  for (const [width, height, shot] of [[1024, 768, 'photo-menu-reply.png'], [390, 844, 'photo-menu-phone.png'], [360, 740, null]]) {
+    await page.setViewportSize({ width, height });
+    await assertReplyFitsViewport(page);
+    await (await choose(reply, 'Add a photo or video', 'Take photo', shot)).setFiles(photo);
+  }
+  assert.equal(await page.locator('.panel .attach-chip').count(), 3);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('videos attach from the gallery and the file picker, and large ones show upload progress', async () => {
+  const context = await browser.newContext(TABLET);
+  const page = await context.newPage();
+  const errors = [], alerts = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('dialog', (d) => { alerts.push(d.message()); d.accept(); });
+  const session = ctx.store.createSession({ projectId: 'parts', agent: 'echo', title: 'Video attachments' });
+  await page.addInitScript((id) => localStorage.setItem('sketchpad.session', id), session.id);
+  await page.goto(`${base}/pair?token=${ctx.auth.token}`);
+  await page.locator('.excalidraw canvas.interactive').waitFor();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-clips-'));
+  const small = path.join(ROOT, 'test', 'fixtures', 'clip.webm');
+  // The same playable clip padded past the old 25 MB limit.
+  const large = path.join(dir, 'holiday.webm');
+  fs.copyFileSync(small, large);
+  fs.truncateSync(large, 40 * 1024 * 1024);
+
+  await page.getByRole('button', { name: /^Send$/ }).click();
+  const sheet = page.getByRole('dialog', { name: 'Send to agent' });
+  await sheet.getByRole('button', { name: 'Add a photo or video' }).click();
+  const [gallery] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.photo-menu').getByRole('button', { name: 'Gallery' }).click()]);
+  await gallery.setFiles(small);
+  const [picker] = await Promise.all([page.waitForEvent('filechooser'), sheet.getByRole('button', { name: 'Attach files' }).click()]);
+  await picker.setFiles(large);
+  await sheet.locator('.attach-chip', { hasText: 'holiday.webm' }).waitFor();
+  assert.equal(await sheet.locator('.attach-chip').count(), 2);
+
+  // Hold the upload so the progress readout can be seen.
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route('**/api/uploads', async (route) => { await held; await route.continue(); });
+  await sheet.locator('textarea').fill('watch these');
+  await sheet.locator('.btn.primary').click();
+  await sheet.getByRole('status').filter({ hasText: /^Uploading \d+%$/ }).waitFor();
+  await page.screenshot({ path: path.join(ARTIFACTS, 'video-attach-uploading.png') });
+  release();
+  await page.locator('.turn.agent .md', { hasText: 'Echo: watch these' }).waitFor({ timeout: 20_000 });
+  const files = ctx.store.getSession(session.id).turns[0].files;
+  assert.deepEqual(files.map((f) => f.name), ['clip.webm', 'holiday.webm']);
+  assert.equal(fs.statSync(ctx.store.filePath(session.id, files[1].file)).size, 40 * 1024 * 1024);
+  await page.screenshot({ path: path.join(ARTIFACTS, 'video-attach-sent.png') });
+
+  // The sent clip opens in Videos from the thread.
+  await page.getByRole('button', { name: 'Review holiday.webm' }).click();
+  await page.waitForFunction(() => document.querySelector('.video-stage video')?.readyState >= 1);
+  assert.deepEqual(alerts, []);
+  assert.deepEqual(errors, []);
+  await context.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('enrolled Android phone opens Projects and connects at 360px', async t => {
+  const secure = await tabletFixture(t, { webDist: WEB_DIST, devices: ['tablet', 'phone'] });
+  const context = await browser.newContext({
+    viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true, ignoreHTTPSErrors: true,
+    clientCertificates: [{ origin: secure.origin, certPath: secure.file('phone.pem'), keyPath: secure.file('phone.key') }],
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(secure.origin);
+    await page.locator('.dot.online').waitFor();
+    await page.getByRole('button', { name: 'demo', exact: true }).tap();
+    await page.getByRole('heading', { name: 'Build status' }).waitFor();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'projects-phone.png') });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  } finally {
+    await context.close();
+  }
+});
+
+test('the main chat plans, starts a suggestion, links to chats and clears the To read list', async (t) => {
+  const adapter = createEchoAdapter({ delayMs: 100 });
+  const { start } = adapter;
+  let shed;
+  adapter.start = (input) => {
+    if (!input.mainChat) return start(input);
+    const tool = (name, args) => fetch(input.mainChat.url, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ secret: input.approval.secret, tool: name, args }),
+    });
+    const plan = input.text === 'Daily plan';
+    const reply = plan
+      ? `**Needs you**\n- [Shed interior](chat:${shed.id}): do you want a door on the north wall?\n\n**Finished**\n- Battery log checked. All six cells are healthy.`
+      : input.text.startsWith('Finished:') ? 'The battery check is done.'
+        : input.text === 'What is running?' ? 'Nothing is running.' : 'I will leave demo out until January.';
+    const done = (async () => {
+      if (plan) await tool('suggest', { items: [
+        { title: 'Check the battery log', why: 'Yesterday\'s flight ended at 12%.', project: 'demo', text: 'Check the battery log for weak cells' },
+        { title: 'Add the door', why: 'The interior is waiting on it.', chat: shed.id, text: 'Yes, add a door on the north wall' },
+      ] });
+      else await tool('save_notes', { text: 'Leave demo out until January.' });
+      input.onEvent({ type: 'result', text: reply, isError: false });
+      return { code: 0 };
+    })();
+    return { cancel() {}, done };
+  };
+  const secure = await tabletFixture(t, { webDist: WEB_DIST, adapters: { echo: { label: 'Echo (test)', adapter } } });
+  shed = secure.store.createSession({ title: 'Build out the shed interior', projectId: 'demo', agent: 'echo' });
+  const other = secure.store.createSession({ title: 'Flight footage', projectId: 'demo', agent: 'echo' });
+  for (const chat of [shed, other]) {
+    secure.runs.submit(chat.id, { text: 'Go' });
+    await secure.runs.idle(chat.id);
+  }
+  const certificates = (name) => [{ origin: secure.origin, certPath: secure.file(`${name}.pem`), keyPath: secure.file(`${name}.key`) }];
+  const context = await browser.newContext({ ...TABLET, ignoreHTTPSErrors: true, clientCertificates: certificates('tablet') });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const problems = [];
+  page.on('pageerror', (error) => problems.push(error.message));
+  const button = (name, options = { exact: true }) => page.getByRole('button', { name, ...options });
+  await page.goto(`${secure.origin}/?view=sketch&session=${other.id}&replies=0`);
+  await button('Main').tap();
+  await page.getByText('Ask what your chats are doing').waitFor();
+  assert.equal(new URL(page.url()).search, '?view=main');
+  assert.equal(await button('Goal').count(), 0);
+
+  await button('Plan now').tap();
+  await page.getByText('do you want a door on the north wall?').waitFor();
+  await page.getByRole('listitem').filter({ hasText: 'Add the door' }).getByText('continues “Build out the shed interior”').waitFor();
+  assert.equal(await page.locator('.main-next-plan').innerText(), '', 'no daily plan unless a time is set');
+  await page.screenshot({ path: path.join(ARTIFACTS, 'main-chat-tablet.png') });
+
+  // Starting one runs it in its project; the main chat then reports that it finished.
+  const card = page.getByRole('listitem').filter({ hasText: 'Check the battery log' });
+  await card.getByRole('button', { name: 'Start' }).tap();
+  await card.getByRole('button', { name: 'Open' }).waitFor();
+  await page.getByText('The battery check is done.').waitFor({ timeout: 15_000 });
+
+  await button(/^To read/, {}).tap();
+  await page.screenshot({ path: path.join(ARTIFACTS, 'main-chat-unread-tablet.png') });
+  await button('Mark Flight footage as read').tap();
+  await button('Mark Flight footage as read').waitFor({ state: 'detached' });
+  await button(/^To read/, {}).tap();
+
+  await page.getByLabel('Follow-up message').fill('Leave demo out until January');
+  await button('Send').tap();
+  await page.getByText('I will leave demo out until January.').waitFor();
+  await button('Notes').tap();
+  await page.locator('.main-notes', { hasText: 'Leave demo out until January.' }).waitFor();
+
+  // A chat link opens that chat; Back returns to the main chat, and Sketch to the last sketch.
+  await page.getByRole('link', { name: 'Shed interior' }).tap();
+  await page.locator('.session-title', { hasText: 'Build out the shed interior' }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('session'), shed.id);
+  await page.goBack();
+  await page.getByText('do you want a door on the north wall?').waitFor();
+  await page.reload();
+  await page.getByText('do you want a door on the north wall?').waitFor();
+  await button('Sketch').tap();
+  await page.locator('.session-title', { hasText: 'Build out the shed interior' }).waitFor();
+  await button('Sketches').tap();
+  await page.locator('.session-list').waitFor();
+  assert.equal(await page.locator('.session-list').getByText('Main chat', { exact: true }).count(), 0);
+
+  const phone = await browser.newContext({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true, ignoreHTTPSErrors: true, clientCertificates: certificates('tablet') });
+  t.after(() => phone.close());
+  const small = await phone.newPage();
+  await small.goto(`${secure.origin}/?view=main`);
+  await small.getByText('do you want a door on the north wall?').waitFor();
+  await small.screenshot({ path: path.join(ARTIFACTS, 'main-chat-phone.png') });
+  assert.ok(await small.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
+  const views = await small.locator('.view-switch .btn').evaluateAll((all) => all.map((b) => ({ top: b.getBoundingClientRect().top, clipped: b.scrollWidth > b.clientWidth + 1 })));
+  assert.ok(views.every((v) => v.top === views[0].top && !v.clipped), JSON.stringify(views));
+  assert.deepEqual(problems, []);
+});
+
+test('a chat starts helpers that show above it, in Projects and in the drawer, and hears their results', async (t) => {
+  const adapter = createEchoAdapter({ delayMs: 100 });
+  const { start } = adapter;
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  adapter.start = (input) => {
+    if (!['Split the job', 'Sand the hull'].includes(input.text)) return start(input);
+    const done = (async () => {
+      if (input.text === 'Sand the hull') await held;
+      else for (const [title, text] of [['Hull', 'Sand the hull'], ['Rigging', 'Check the ropes']]) {
+        const res = await fetch(input.helpers.url, { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ secret: input.helpers.secret, tool: 'start_helper', args: { title, text, own_copy: false } }) });
+        assert.equal(res.status, 200);
+      }
+      input.onEvent({ type: 'result', text: input.text === 'Split the job' ? 'Two helpers are working.' : 'Sanded.', isError: false });
+      return { code: 0 };
+    })();
+    return { cancel() { release(); }, done };
+  };
+  const secure = await tabletFixture(t, { webDist: WEB_DIST, adapters: { echo: { label: 'Echo (test)', adapter } } });
+  secure.helpers.gatherMs = 100;
+  const lead = secure.store.createSession({ title: 'Refit the boat', projectId: 'demo', agent: 'echo' });
+  const context = await browser.newContext({ ...TABLET, ignoreHTTPSErrors: true,
+    clientCertificates: [{ origin: secure.origin, certPath: secure.file('tablet.pem'), keyPath: secure.file('tablet.key') }] });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const problems = [];
+  page.on('pageerror', (error) => problems.push(error.message));
+  await page.goto(`${secure.origin}/?view=sketch&session=${lead.id}&replies=1`);
+  secure.runs.submit(lead.id, { text: 'Split the job' });
+  const list = page.getByRole('list', { name: 'Helpers' });
+  const summary = page.getByRole('button', { name: /^Helpers/ });
+  await summary.tap();
+  await list.getByRole('button', { name: /^Hull.*working/ }).waitFor();
+  await list.getByRole('button', { name: /^Rigging.*finished/ }).waitFor();
+  await page.getByText('Sent by Sketchpad: results from helpers').waitFor();
+  await page.getByText('1 working, 1 finished').waitFor();
+  await page.screenshot({ path: path.join(ARTIFACTS, 'helpers-tablet.png') });
+  await summary.tap();
+  await page.screenshot({ path: path.join(ARTIFACTS, 'helpers-tablet-folded.png') });
+
+  await page.getByRole('button', { name: 'Projects', exact: true }).tap();
+  const nested = page.locator('.helper-rows');
+  await nested.getByText('2 helpers, 1 working').waitFor();
+  await nested.getByRole('button', { name: /^Hull/ }).first().waitFor();
+  await nested.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(ARTIFACTS, 'helpers-projects.png') });
+  await nested.getByRole('button', { name: /^Hull/ }).first().tap();
+  await page.getByText('Sent by the chat that started this helper').waitFor();
+  await page.getByRole('button', { name: 'Sketches', exact: true }).tap();
+  assert.equal(await page.locator('.session-list .helper-session').count(), 2);
+  await page.locator('.drawer').getByRole('button', { name: 'Close' }).tap();
+
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.getByRole('button', { name: 'Helper of Refit the boat' }).tap();
+  await summary.tap();
+  await list.waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'fits a phone');
+  await page.screenshot({ path: path.join(ARTIFACTS, 'helpers-phone.png') });
+  await list.getByRole('button', { name: 'Stop Hull' }).tap();
+  await page.getByText('2 finished').or(page.getByText('1 finished, 1 stopped')).waitFor();
+  assert.deepEqual(problems, []);
 });

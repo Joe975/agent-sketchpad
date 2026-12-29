@@ -8,11 +8,14 @@ export function createTabletTls(config) {
   if (url.protocol !== 'https:' || url.origin !== origin) {
     throw new Error('tabletTls.origin must be the exact HTTPS address of Sketchpad');
   }
-  const fingerprint = new X509Certificate(fs.readFileSync(tabletCert)).fingerprint256;
+  const devices = config.devices ?? [{ clientCa, tabletCert }];
+  if (!Array.isArray(devices) || !devices.length) throw new Error('At least one enrolled device is required');
+  const fingerprints = new Set(devices.map(device =>
+    new X509Certificate(fs.readFileSync(device.tabletCert)).fingerprint256));
   const server = https.createServer({
     cert: fs.readFileSync(cert),
     key: fs.readFileSync(key),
-    ca: fs.readFileSync(clientCa),
+    ca: devices.map(device => fs.readFileSync(device.clientCa)),
     requestCert: true,
     rejectUnauthorized: true,
     minVersion: 'TLSv1.2',
@@ -22,7 +25,7 @@ export function createTabletTls(config) {
 
   function allows(req, checkOrigin) {
     return req.socket.authorized &&
-      req.socket.getPeerCertificate().fingerprint256 === fingerprint &&
+      fingerprints.has(req.socket.getPeerCertificate().fingerprint256) &&
       req.headers.host === url.host &&
       (!checkOrigin || req.headers.origin === origin);
   }

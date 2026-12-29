@@ -1,3 +1,4 @@
+import { groupByLead } from '../../shared/helpers.js';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import AttachPicker, { pasteFilesHandler } from './Attachments.jsx';
@@ -7,7 +8,7 @@ import { IconClose, IconPen, IconPlus, IconSend, IconExpand } from './icons.jsx'
 const QUICK = ['Build this', 'What do you think?', 'Fix what I marked', 'Explain this'];
 
 /** Bottom sheet: optional instruction, then send the sketch. */
-export function SendSheet({ preview, reviewAttachment, agentLabel, projectName, models = [], initialChoice = {}, busy, onSend, onClose }) {
+export function SendSheet({ preview, reviewAttachment, agentLabel, projectName, models = [], initialChoice = {}, busy, uploadProgress, onSend, onClose }) {
   const [text, setText] = useState('');
   const [includeSketch, setIncludeSketch] = useState(Boolean(preview));
   const [includeModel, setIncludeModel] = useState(Boolean(reviewAttachment));
@@ -29,7 +30,7 @@ export function SendSheet({ preview, reviewAttachment, agentLabel, projectName, 
         </div>
         {reviewAttachment && <label className="review-attachment">
           <input type="checkbox" checked={includeModel} onChange={(e) => setIncludeModel(e.target.checked)} />
-          Include {reviewAttachment.title} and saved pins
+          Include {reviewAttachment.title} and {reviewAttachment.kind === 'video' ? 'its notes' : 'saved pins'}
         </label>}
         <div className="send-body">
           {preview && (
@@ -49,7 +50,7 @@ export function SendSheet({ preview, reviewAttachment, agentLabel, projectName, 
               placeholder={goal ? 'Describe when the work is done. The agent keeps going until it is.' : 'What should the agent do? (optional with a sketch)'}
               rows={4}
             />
-            <AttachPicker files={files} onChange={setFiles} disabled={busy} />
+            <AttachPicker files={files} onChange={setFiles} disabled={busy} progress={uploadProgress} />
             <AgentOptions models={models} choice={choice} onChange={setPicked} disabled={busy} />
             <div className="chips">
               {QUICK.map((q) => (
@@ -212,7 +213,7 @@ export function ApprovalModal({ approval, agentLabel, sessionTitle, count, onAns
           {count > 1 ? `${count} requests waiting` : 'Permission request'}
         </p>
         <h2>
-          {agentLabel} wants to use <b>{approval.toolName}</b>
+          {agentLabel} wants to {approval.app ? 'control' : 'use'} <b>{approval.app ?? approval.toolName}</b>{approval.app && ' on the PC'}
         </h2>
         <pre className="approval-detail">{approval.detail || JSON.stringify(approval.input, null, 2)}</pre>
         <div className="approval-actions">
@@ -224,13 +225,18 @@ export function ApprovalModal({ approval, agentLabel, sessionTitle, count, onAns
           </button>
           {approval.always && (
             <button className="btn big" disabled={busy} onClick={() => answer(true, true)}>
-              Always allow
+              {approval.alwaysLabel ?? 'Always allow'}
             </button>
           )}
         </div>
+        {approval.app && (
+          <p className="muted approval-always">
+            {approval.appRemembered ? 'You are asked once per app.' : 'This holds until the current reply ends.'} After Allow, {agentLabel} can see and click in {approval.app}{approval.appRemembered ? ' from any chat. Remove it under Allowed without asking on any project page.' : '.'}
+          </p>
+        )}
         {approval.always && (
           <p className="muted approval-always">
-            Always allow skips this prompt for {approval.always} in {approval.projectId}. Remove it under Allowed
+            {approval.alwaysLabel ? 'It' : 'Always allow'} skips this prompt for {approval.always} in {approval.projectId}. Remove it under Allowed
             without asking on the project page.
           </p>
         )}
@@ -239,7 +245,7 @@ export function ApprovalModal({ approval, agentLabel, sessionTitle, count, onAns
   );
 }
 
-function ago(ts) {
+export function ago(ts) {
   const m = Math.round((Date.now() - ts) / 60000);
   if (m < 1) return 'just now';
   if (m < 60) return `${m} min ago`;
@@ -263,8 +269,8 @@ export function SessionDrawer({ sessions, currentId, projectsById, onPick, onNew
           <IconPlus /> New sketch
         </button>
         <ul className="session-list">
-          {sessions.map((s) => (
-            <li key={s.id} className={s.id === currentId ? 'current' : ''}>
+          {groupByLead(sessions).flatMap(({ session, helpers }) => [session, ...helpers.map((h) => ({ ...h, nested: true }))]).map((s) => (
+            <li key={s.id} className={[s.id === currentId && 'current', s.nested && 'helper-session'].filter(Boolean).join(' ')}>
               <button className="session-item" onClick={() => onPick(s.id)}>
                 <span className="title">{s.title}</span>
                 <span className="meta">

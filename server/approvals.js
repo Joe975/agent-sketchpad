@@ -21,7 +21,9 @@ export function ruleScope(toolName, input) {
   return { toolName, kind: 'tool', target: null };
 }
 
-export function describeScope({ toolName, kind }) {
+export function describeScope({ toolName, kind, label, target }) {
+  if (kind === 'app') return label ?? target;
+  if (kind === 'commits') return 'Git commits and merges';
   if (kind === 'command') return 'this exact command';
   if (kind === 'target') return `${toolName} on this exact file or address`;
   return `every ${toolName} request`;
@@ -31,18 +33,21 @@ export function describeScope({ toolName, kind }) {
  * Permission requests from running agents, answered on the tablet.
  * Each run gets a secret; the approval MCP server spawned by that run presents it.
  * "Always allow" saves a rule per project and agent; matching requests are allowed
- * without asking. Rules live in `rulesFile` when one is given.
+ * without asking. Allowing an app to be controlled on screen always saves a rule, and that
+ * one holds for the agent in every project, so each app is asked about once. Where rules cannot
+ * be saved, the app is allowed for that run only. Rules live in `rulesFile` when one is given.
  * Events: 'request' (approval), 'resolved' ({ id, allow }).
  */
 export class Approvals extends EventEmitter {
-  /** canSaveRules(projectId): whether Always allow is offered there (it needs a page to remove rules on). */
+  /** canSaveRules(projectId): whether Always allow is offered there (it needs a page to remove rules on). null asks about rules for every project. */
   constructor({ timeoutMs = 600_000, rulesFile = null, canSaveRules = () => true } = {}) {
     super();
     this.timeoutMs = timeoutMs;
     this.canSaveRules = canSaveRules;
     this.rulesFile = rulesFile;
     this.runs = new Map(); // secret -> { runId, sessionId, turnId, agent, projectId }
-    this.pendingById = new Map(); // id -> { approval, resolve, timer, secret, scope }
+    this.pendingById = new Map(); // id -> { approval, detail, resolve, timer, secret, scope }
+    this.runApps = new Map(); // secret -> app ids allowed for that run only, where rules cannot be saved
     this.rules = [];
     if (rulesFile) {
       try {
@@ -60,9 +65,15 @@ export class Approvals extends EventEmitter {
     return secret;
   }
 
+  /** What registerRun was given for this secret, or null once the run has ended. */
+  runFor(secret) {
+    return this.runs.get(secret) ?? null;
+  }
+
   /** Forget a run and deny anything it still has pending. */
   unregisterRun(secret) {
     this.runs.delete(secret);
+    this.runApps.delete(secret);
     for (const [id, p] of this.pendingById) {
       if (p.secret === secret) this.resolve(id, false, 'Run ended');
     }
@@ -85,7 +96,7 @@ export class Approvals extends EventEmitter {
   }
 
   #findRule(meta, scope) {
-    return this.rules.find((rule) => rule.projectId === meta.projectId && rule.agent === meta.agent
+    return this.rules.find((rule) => (rule.kind === 'app' || rule.projectId === meta.projectId) && rule.agent === meta.agent
       && rule.toolName === scope.toolName && rule.kind === scope.kind && rule.target === scope.target);
   }
 
@@ -93,11 +104,20 @@ export class Approvals extends EventEmitter {
     if (this.rulesFile) writeJsonAtomic(this.rulesFile, this.rules);
   }
 
-  /** Resolves to { allow, message } once the tablet answers, a saved rule matches, or the request times out. */
-  request({ secret, toolName, input, detail }) {
+  /**
+   * `app` ({ id, label }) asks to control that app on screen. `once` never offers Always allow.
+   * `commits` says the command only commits or merges in the project's repo, so a rule covers all such commands.
+   * Resolves to { allow, message } once the tablet answers, a saved rule matches, or the request times out.
+   */
+  request({ secret, toolName, input, detail, app = null, once = false, commits = false }) {
     const meta = this.runs.get(secret);
     if (!meta) return Promise.reject(Object.assign(new Error('unknown run'), { status: 403 }));
-    const scope = meta.projectId && this.canSaveRules(meta.projectId) ? ruleScope(toolName, input) : null;
+    if (app && this.runApps.get(secret)?.has(app.id)) return Promise.resolve({ allow: true, message: 'Allowed earlier in this run' });
+    const canSave = Boolean(meta.projectId) && this.canSaveRules(meta.projectId);
+    let scope = null;
+    if (app) scope = { toolName, kind: 'app', target: app.id, label: app.label };
+    else if (canSave && commits) scope = { toolName, kind: 'commits', target: null };
+    else if (canSave && !once) scope = ruleScope(toolName, input);
     if (scope && this.#findRule(meta, scope)) return Promise.resolve({ allow: true, message: 'Allowed by a saved rule' });
     const approval = {
       id: newId(),
@@ -105,12 +125,15 @@ export class Approvals extends EventEmitter {
       toolName,
       detail: detail ?? summarizeTool(toolName, input, 400),
       input,
-      always: scope ? describeScope(scope) : null,
+      always: scope && !app ? describeScope(scope) : null,
+      alwaysLabel: scope?.kind === 'commits' ? 'Always allow Git commits' : null,
+      app: app?.label ?? null,
+      appRemembered: Boolean(app) && this.canSaveRules(null),
       createdAt: Date.now(),
     };
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.resolve(approval.id, false, 'No answer from the tablet in time'), this.timeoutMs);
-      this.pendingById.set(approval.id, { approval, resolve, timer, secret, scope });
+      this.pendingById.set(approval.id, { approval, detail, resolve, timer, secret, scope });
       this.emit('request', approval);
     });
   }
@@ -120,8 +143,14 @@ export class Approvals extends EventEmitter {
     if (!p) return false;
     clearTimeout(p.timer);
     this.pendingById.delete(id);
-    if (allow && always && p.scope) {
-      const { projectId, agent } = p.approval;
+    const isApp = p.scope?.kind === 'app';
+    // An app rule holds in every project, so it only needs the page that lists rules to exist.
+    const runOnly = isApp && !this.canSaveRules(null);
+    if (allow && runOnly) this.runApps.set(p.secret, (this.runApps.get(p.secret) ?? new Set()).add(p.scope.target));
+    const remember = allow && p.scope && (always || isApp) && !runOnly;
+    if (remember) {
+      const { agent } = p.approval;
+      const projectId = isApp ? null : p.approval.projectId;
       if (!this.#findRule({ projectId, agent }, p.scope)) {
         this.rules.push({ id: newId(), projectId, agent, ...p.scope, createdAt: Date.now() });
         this.#saveRules();
@@ -131,7 +160,7 @@ export class Approvals extends EventEmitter {
     p.resolve(result);
     this.emit('resolved', { id, ...p.approval, ...result });
     // Other requests already waiting that the new rule covers are allowed too.
-    if (allow && always && p.scope) {
+    if (remember) {
       for (const [otherId, other] of this.pendingById) {
         if (this.#findRule(other.approval, other.scope ?? {})) this.resolve(otherId, true, 'Allowed by a saved rule');
       }

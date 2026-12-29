@@ -1,4 +1,5 @@
 Three.js r160, STLLoader and OrbitControls are bundled here unchanged except for import paths.
+GLTFLoader and BufferGeometryUtils come from the three@0.160.0 npm package (`examples/jsm`), with their imports pointed at the bundled Three.js file.
 Three.js is copyright 2010–2023 Three.js Authors, MIT licensed.
 The module import paths in STLLoader and OrbitControls point at the bundled Three.js file.
 The tap and pin-picking helpers alongside this folder are original to this project.

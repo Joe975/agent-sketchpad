@@ -2,6 +2,12 @@
 
 ## Done
 
+- Main chat, helper chats and scheduled tasks. Claude only for the main chat; the daily plan is off until `mainChat.planTime` is set.
+- Codex runs over `codex app-server`, so sandbox exits, Git writes and screen control are asked on the tablet.
+- Video review, GLB models with animation, a camera button, and attachments up to 2 GB.
+- Replies is a full-width sheet that can be docked at a side on wide screens.
+- More than one enrolled device in certificate mode (`tabletTls.devices`), with `--phone` in the enrollment script.
+- 203 server and 26 browser tests pass on Windows. Real Claude Code and Codex runs also work.
 - Optional portable leases and Claim PC. See docs/LEASES.md for configuration, CLI, MCP and agent instructions. Tested on Windows with 117 server and 15 browser tests.
 
 - First public version, split from a private single-user build.
@@ -33,7 +39,6 @@
 
 ## Next
 
-- [ ] Create the public GitHub repo `Joe975/agent-sketchpad` and push.
 - [ ] Run `SETUP.md` on a clean Windows machine or VM with only one agent CLI installed.
 - [ ] Add a CI workflow that runs `npm test` and the generic `check:private` rules.
 - [ ] Cross-platform server (macOS, Linux): screenshots, process trees and the PowerShell helpers are Windows-only.

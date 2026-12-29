@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { GENERIC_RULES, fileText, personalRules, scanRepo, scanText } from '../scripts/check-private.mjs';
+import { GENERIC_RULES, allowedCommits, fileText, personalRules, scanRepo, scanText } from '../scripts/check-private.mjs';
 
 test('generic rules flag real emails, LAN addresses and user folders but allow documentation examples', () => {
   const text = [
@@ -45,4 +45,38 @@ test('commit messages are scanned as well as files and authors', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('allow-commit accepts the author of that one commit and nothing else', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-private-'));
+  try {
+    const git = (name, ...args) => execFileSync('git', ['-c', `user.name=${name}`, '-c', 'user.email=sam@example.com', ...args], { cwd: dir, encoding: 'utf8' });
+    const commit = (name, message) => {
+      git(name, 'commit', '-q', '--allow-empty', '-m', message);
+      return git(name, 'rev-parse', 'HEAD').trim();
+    };
+    const author = 'commit author: personal pattern /MYNAME/: MYNAME';
+    git('Sam', 'init', '-q');
+    const first = commit('MYNAME', 'first');
+    const settings = `MYNAME\nallow-commit ${first}\n`;
+    const scan = () => scanRepo(dir, personalRules(settings), allowedCommits(settings)).problems;
+    assert.deepEqual(scanRepo(dir, personalRules(settings)).problems, [author]);
+    assert.deepEqual(scan(), []);
+
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'by MYNAME\n');
+    git('Sam', 'add', 'a.txt');
+    assert.deepEqual(scan(), ['a.txt:1: personal pattern /MYNAME/: MYNAME']);
+    git('Sam', 'rm', '-q', '-f', 'a.txt');
+    commit('Sam', 'from MYNAME');
+    assert.deepEqual(scan(), ['commit message: personal pattern /MYNAME/: MYNAME']);
+    commit('MYNAME', 'second');
+    assert.deepEqual(scan(), [author, 'commit message: personal pattern /MYNAME/: MYNAME']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('allow-commit needs a full commit hash', () => {
+  assert.throws(() => allowedCommits('allow-commit c71aabc'), /full 40-character/);
+  assert.throws(() => allowedCommits('allow-commit'), /full 40-character/);
 });

@@ -1,0 +1,43 @@
+/* The main chat fills the workspace instead of sitting over a sketch. */
+.panel.panel-full { position: relative; flex: 1; height: auto; min-height: 0; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
+.btn.badge { position: relative; }
+.btn.badge::after {
+  content: ''; position: absolute; top: 4px; right: 3px; width: 9px; height: 9px;
+  border-radius: 50%; background: var(--accent);
+}
+
+.main-overview { flex: none; border-bottom: 1px solid var(--line); padding: 8px 14px; }
+.main-overview-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.main-overview-bar .btn { font-weight: 500; }
+.main-overview-bar .btn b { font-variant-numeric: tabular-nums; }
+.main-next-plan { margin-left: auto; color: var(--text-soft); font-size: 0.88rem; }
+.main-overview .error { margin: 8px 0 0; }
+.main-notes { margin: 10px 0 4px; white-space: pre-wrap; max-height: 40vh; overflow-y: auto; color: var(--text-soft); }
+
+.main-chats { list-style: none; margin: 8px 0 0; padding: 0; max-height: 45vh; overflow-y: auto; }
+.main-chats li { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line); }
+.main-chat-item { flex: 1; min-width: 0; min-height: var(--touch); padding: 8px 4px; border: 0; background: none; text-align: left; cursor: pointer; }
+.main-chat-item b, .main-chat-item small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.main-chat-item b { font-weight: 600; }
+.main-chat-item small, .suggestion small { color: var(--text-soft); }
+
+.day-mark { align-self: center; color: var(--text-soft); font-size: 0.85rem; }
+.main-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.main-links .btn { max-width: 100%; justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.suggestions { list-style: none; margin: 12px 0 0; padding: 0; }
+.suggestion { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.suggestion-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.suggestion-text small { display: block; }
+.suggestion-text p { margin: 4px 0 0; }
+.suggestion summary { min-height: 32px; padding: 6px 0; color: var(--text-soft); font-size: 0.88rem; cursor: pointer; }
+.suggestion > .btn { flex: none; min-width: 84px; }
+
+@media (max-width: 560px) {
+  .main-overview { padding: 8px 10px; }
+  .main-overview-bar { gap: 6px; }
+  .main-overview-bar .btn { padding-inline: 10px; }
+  .main-next-plan { order: 5; margin: 0; }
+}
+/* With a keyboard open in landscape the message box needs the room. */
+@media (max-height: 480px) { .main-overview { display: none; } }

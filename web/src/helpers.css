@@ -1,0 +1,22 @@
+.helper-strip { flex: none; padding: 6px 14px; border-bottom: 1px solid var(--line); }
+.helper-lead { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.helper-branch { margin-left: 10px; color: var(--text-soft); overflow-wrap: anywhere; }
+.helper-summary { width: 100%; min-height: var(--touch); padding: 4px; border: 0; background: none; text-align: left; cursor: pointer; }
+.helper-summary span { margin-left: 6px; color: var(--text-soft); }
+.helper-list { list-style: none; margin: 0; padding: 0; max-height: 30vh; overflow-y: auto; }
+.helper-list li { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line); }
+.helper-item { flex: 1; min-width: 0; min-height: var(--touch); padding: 6px 4px; border: 0; background: none; text-align: left; cursor: pointer; }
+.helper-item b, .helper-item small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.helper-item b { font-weight: 600; }
+.helper-item small { color: var(--text-soft); }
+.helper-asking { color: var(--accent); font-weight: 600; }
+.helper-held { margin: 6px 4px; color: var(--text-soft); }
+
+/* Helpers under their lead in the chat lists. */
+.project-activity .helper-rows { margin: 0 0 6px 18px; padding: 0; border-left: 2px solid var(--line); }
+.project-activity .helper-rows > summary { min-height: 40px; padding: 10px 12px; color: var(--text-soft); cursor: pointer; }
+.project-activity .helper-rows .project-activity { margin: 0; padding-left: 10px; }
+.session-list li.helper-session { margin-left: 18px; border-left: 2px solid var(--line); }
+
+/* With a keyboard open in landscape the message box needs the room. */
+@media (max-height: 480px) { .helper-strip { display: none; } }

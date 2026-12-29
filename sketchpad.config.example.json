@@ -20,6 +20,7 @@
     "codex": {
       "enabled": true,
       "sandbox": "workspace-write",
+      "writableDirs": [],
       "model": null
     },
     "antigravity": {
@@ -33,6 +34,10 @@
     }
   },
   "approvalTimeoutSec": 600,
+  "mainChat": {
+    "enabled": true,
+    "planTime": null
+  },
   "leases": null,
   "hardwareMonitorUrl": null,
   "subscriptionUsage": {

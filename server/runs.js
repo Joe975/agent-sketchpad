@@ -8,6 +8,7 @@ import { continuationTurn } from '../shared/continuation.js';
 import { CHECK_IN_FILE, MAX_CHECK_INS_PER_DAY, parseCheckIn, recentCheckIns } from '../shared/check-in.js';
 import { findChatIds } from '../shared/chat-ref.js';
 import { CheckInWatch } from './check-in-watch.js';
+import { VIDEO_PATTERN } from '../shared/video-files.js';
 
 const MAX_LOG = 400;
 const CHECK_IN_BUSY_RETRY_MS = 60_000;
@@ -42,9 +43,13 @@ export class Runs extends EventEmitter {
   #checkInTimers = new Map();
   #continuationsEnabled = false;
 
-  constructor({ store, models, config, adapters, approvals, approvalUrl, mcpScript, checkInWatch = new CheckInWatch() }) {
+  constructor({ store, models, videos, config, adapters, approvals, approvalUrl, mcpScript, chatsUrl, chatsScript, helpersUrl, helpersScript, checkInWatch = new CheckInWatch() }) {
     super();
-    Object.assign(this, { store, models, config, adapters, approvals, approvalUrl, mcpScript, checkInWatch });
+    Object.assign(this, { store, models, videos, config, adapters, approvals, approvalUrl, mcpScript, chatsUrl, chatsScript, helpersUrl, helpersScript, checkInWatch });
+    this.mainChat = null; // set by MainChat, which writes the prompts for its own session
+    this.helpers = null; // set by HelperChats
+    /** (session) => extra instructions for a message in a scheduled task's planning chat, or null. */
+    this.planningNote = () => null;
     this.active = new Map(); // sessionId -> { session, handle, turnId, secret }
     this.#markInterrupted();
   }
@@ -58,6 +63,7 @@ export class Runs extends EventEmitter {
         if (t.status === 'running') {
           t.status = 'interrupted';
           t.text ||= 'The server restarted while this was running.';
+          t.finishedAt = Date.now(); // counts as a reply the user has not opened
           changed = true;
         }
       }
@@ -243,7 +249,7 @@ export class Runs extends EventEmitter {
         return;
       }
       try {
-        this.submit(sessionId, { text: 'Continue.', model: turn.model, effort: turn.effort });
+        this.submit(sessionId, { text: 'Continue.', model: turn.model, effort: turn.effort, main: turn.main });
       } catch (error) {
         scheduled.error = error instanceof HttpError ? error.message : 'Sketchpad could not start the continuation';
         this.save(session, { touch: false });
@@ -257,11 +263,17 @@ export class Runs extends EventEmitter {
   }
 
   /** Record the sketch and instruction, then start the session's agent on them. */
+  /** main: { kind, finished? } for turns Sketchpad sends in the main chat. viaMain: the main chat wrote this for the user. */
   /** model/effort: '' or null means the CLI's own default. The caller validates them against the agent's catalog. */
-  submit(sessionId, { text = '', imageBuffer = null, attachments = [], savedFiles = null, model = '', effort = '', reviewModelId = null, reviewModelHash, reviewRevision, checkIn = null, handoffAgent = null, fresh = false, goal = false, repeat = null }) {
+  /** savedImage: a sketch already saved in this chat. */
+  /** viaLead: the chat that leads this helper wrote it. helperReport: { helpers } when Sketchpad sends a lead its helpers' results. */
+  /** schedule: { id, role, note } when Sketchpad starts this turn itself for a scheduled task. readOnly: the agent may look but not change anything, and nobody is asked. */
+  submit(sessionId, { text = '', imageBuffer = null, savedImage = null, attachments = [], savedFiles = null, model = '', effort = '', reviewModelId = null, reviewModelHash, reviewRevision, reviewVideoId = null, reviewVideoRevision, reviewVideoTime = null, checkIn = null, handoffAgent = null, fresh = false, goal = false, repeat = null, main = null, viaMain = false, viaLead = false, helperReport = null, schedule = null, readOnly = false }) {
     const session = this.store.getSession(sessionId);
     if (!session) throw new HttpError(404, 'No such session');
     if (this.isRunning(sessionId)) throw new HttpError(409, 'An agent is already working on this session');
+    if (session.main && (handoffAgent || goal)) throw new HttpError(409, 'The main chat has no handoff or goals');
+    main = session.main ? main ?? { kind: 'chat' } : null;
     const bookingTurn = checkIn && session.turns.find((turn) => turn.id === checkIn.turnId);
     const agent = handoffAgent ?? bookingTurn?.agent ?? session.agent;
     const projectId = bookingTurn?.projectId ?? session.projectId;
@@ -274,26 +286,44 @@ export class Runs extends EventEmitter {
       || (reviewRevision !== undefined && reviewRevision !== modelReview.reviewRevision))) {
       throw new HttpError(409, 'The model or notes changed after this view was captured. Return to Models and capture it again.');
     }
-    if (!handoffAgent && !text.trim() && !imageBuffer && !modelReview && !attachments.length && !savedFiles?.length) {
+    const videoReview = reviewVideoId ? this.videos.snapshot(session, reviewVideoId, reviewVideoTime) : null;
+    if (videoReview && reviewVideoRevision !== undefined && reviewVideoRevision !== videoReview.reviewRevision) {
+      throw new HttpError(409, 'The video notes changed after this was captured. Return to Videos and send again.');
+    }
+    if (!handoffAgent && !text.trim() && !imageBuffer && !savedImage && !modelReview && !videoReview &&!attachments.length && !savedFiles?.length) {
       throw new HttpError(400, 'Send a sketch, an instruction, or both');
     }
     if (fresh && !handoffAgent) throw new HttpError(400, 'A fresh session starts with a handoff');
     if (goal && (handoffAgent || checkIn)) throw new HttpError(400, 'A goal must be sent as its own message');
     if (goal && !text.trim()) throw new HttpError(400, 'Describe the goal');
 
-    const imageFile = imageBuffer ? this.store.saveImage(sessionId, imageBuffer, '.png', 'sketch') : null;
+    const imageFile = savedImage ?? (imageBuffer ? this.store.saveImage(sessionId, imageBuffer, '.png', 'sketch') : null);
     const now = Date.now();
-    const files = savedFiles ?? attachments.map(({ name, buffer }) => ({ name, file: this.store.saveUpload(sessionId, buffer, name) }));
+    const files = savedFiles ?? attachments.map((item) => ({ name: item.name, file: this.store.saveUpload(sessionId, item) }));
     const userTurn = { id: newId(), role: 'user', text, images: imageFile ? [imageFile] : [], createdAt: now };
     if (files.length) userTurn.files = files;
     if (checkIn) userTurn.checkIn = checkIn.reason ? { bookedAt: checkIn.bookedAt, reason: checkIn.reason } : { bookedAt: checkIn.bookedAt };
     if (handoffAgent) userTurn.handoff = fresh ? { fromAgent: session.agent, toAgent: agent, fresh: true } : { fromAgent: session.agent, toAgent: agent };
     if (goal) userTurn.goal = true;
     if (repeat) userTurn.repeat = { id: repeat.id, run: repeat.run };
+    if (schedule) {
+      userTurn.schedule = { id: schedule.id, role: schedule.role };
+      session.schedule = userTurn.schedule;
+    }
+    if (viaMain) userTurn.viaMain = true;
+    if (viaLead) userTurn.viaLead = true;
+    if (helperReport) userTurn.helperReport = helperReport;
+    if (main && main.kind !== 'chat') userTurn.main = main;
     if (modelReview) {
       const name = `model-review-${userTurn.id}.json`;
       fs.writeFileSync(this.store.filePath(sessionId, name), JSON.stringify(modelReview, null, 2) + '\n');
       userTurn.modelReview = { ...modelReview, snapshotFile: name };
+    }
+    if (videoReview) {
+      const name = `video-review-${userTurn.id}.json`;
+      fs.writeFileSync(this.store.filePath(sessionId, name), JSON.stringify(videoReview, null, 2) + '\n');
+      userTurn.videoReview = { video: videoReview.video, projectId: videoReview.projectId, title: videoReview.title,
+        notes: videoReview.notes.length, snapshotFile: name };
     }
     const turn = {
       id: newId(),
@@ -307,6 +337,7 @@ export class Runs extends EventEmitter {
       log: [],
       images: [],
       createdAt: now,
+      ...(main && { main }),
     };
     session.turns.push(userTurn, turn);
 
@@ -318,9 +349,17 @@ export class Runs extends EventEmitter {
 
     const key = `${agent}:${projectId}`;
     // A fresh handoff starts a new harness session; the chat history file carries the context instead.
-    const resumeId = fresh ? null : session.agentSessions?.[key] ?? null;
+    // So does the daily plan, which keeps the main chat's context small.
+    // A helper's own copy of the project. Once it is gone, a new agent session starts in the project itself,
+    // because the CLIs tie a conversation to its folder.
+    const ownCopy = session.worktree?.projectId === projectId ? session.worktree : null;
+    const worktree = ownCopy && fs.existsSync(path.join(ownCopy.dir, '.git')) ? ownCopy : null;
+    const lostWorktree = Boolean(ownCopy && !worktree);
+    if (lostWorktree) delete session.worktree;
+    const resumeId = fresh || lostWorktree || main?.kind === 'plan' ? null : session.agentSessions?.[key] ?? null;
     const imagePath = imageFile ? this.store.filePath(sessionId, imageFile) : null;
     const reviewPath = userTurn.modelReview ? this.store.filePath(sessionId, userTurn.modelReview.snapshotFile) : null;
+    const videoReviewPath = userTurn.videoReview ? this.store.filePath(sessionId, userTurn.videoReview.snapshotFile) : null;
     const handoff = userTurn.handoff && {
       sessionId, historyPath: path.join(sessionDir, 'session.json'), userTurnId: userTurn.id,
       fromAgent: session.agent, toAgent: agent, fresh, fromAgentSessionId: session.agentSessions?.[`${session.agent}:${projectId}`],
@@ -332,8 +371,12 @@ export class Runs extends EventEmitter {
       return [{ id, title: other.title, projectName: findProject(this.config, other.projectId)?.name ?? other.projectId,
         historyPath: path.join(this.store.sessionDir(id), 'session.json') }];
     });
-    const context = buildPrompt({ text, imagePath, imageMode: entry.adapter.imageMode, outboxDir, projectName: project.name, reviewPath,
-      uploads: files.map((f) => ({ name: f.name, path: this.store.filePath(sessionId, f.file) })), checkIn: Boolean(checkIn), checkInReason: checkIn?.reason ?? null, handoff, goal, chatRefs, repeat, userName: this.config.userName });
+    const uploads = files.map((f) => ({ name: f.name, path: this.store.filePath(sessionId, f.file) }));
+    const canLead = !main && !readOnly && !this.helpers?.leadOf(session) && Boolean(entry.adapter.canLead?.({ goal }));
+    const helper = main ? null : this.helpers?.promptParts(session, { helperReport, canLead, worktree, lostWorktree });
+    const context = main ? this.mainChat.prompt({ session, main, text, imagePath, uploads }) : buildPrompt({ text, imagePath, imageMode: entry.adapter.imageMode, outboxDir, projectName: project.name, reviewPath, videoReviewPath,
+      uploads, checkIn: Boolean(checkIn), checkInReason: checkIn?.reason ?? null, handoff, goal, chatRefs, repeat, viaMain, viaLead, helper, readOnly, userName: this.config.userName,
+      scheduled: Boolean(schedule), scheduleNote: schedule?.note ?? this.planningNote(session) });
     // A goal's message must be the bare /goal command, so Sketchpad's context goes in as extra system instructions.
     const prompt = goal ? goalCommand(text) : context;
     const systemContext = goal && !isGoalControl(text) ? context : null;
@@ -355,7 +398,7 @@ export class Runs extends EventEmitter {
     this.store.saveSession(session);
     this.#clearContinuationTimer(sessionId);
     if (!session.checkIn) this.#clearCheckInTimer(sessionId);
-    const secret = this.approvals.registerRun({ runId: turn.id, sessionId, turnId: turn.id, agent, projectId });
+    const secret = this.approvals.registerRun({ runId: turn.id, sessionId, turnId: turn.id, agent, projectId, ...(main && { main }), ...(canLead && { canLead }) });
     const live = { session, turnId: turn.id, secret, handle: null };
     this.active.set(sessionId, live);
     this.emit('session', session);
@@ -411,16 +454,19 @@ export class Runs extends EventEmitter {
         systemContext,
         text,
         imagePath,
-        cwd: project.dir,
-        addDirs: [sessionDir],
+        cwd: worktree?.dir ?? project.dir,
+        addDirs: [sessionDir, ...(canLead ? this.helpers.folders(sessionId) : [])],
         resumeId,
         outboxDir,
         runDir,
         title: session.title,
         model: model || null,
         effort: effort || null,
-        approval: { url: this.approvalUrl(), secret, mcpScript: this.mcpScript },
-        requestApproval: (request) => this.approvals.request({ ...request, secret }),
+        readOnly,
+        approval: readOnly ? null : { url: this.approvalUrl(), secret, mcpScript: this.mcpScript },
+        mainChat: main ? { url: this.chatsUrl(), mcpScript: this.chatsScript } : null,
+        helpers: canLead ? { url: this.helpersUrl(), secret, mcpScript: this.helpersScript } : null,
+        requestApproval: readOnly ? async () => ({ allow: false }) : (request) => this.approvals.request({ ...request, secret }),
         onEvent,
       });
     } catch (err) {
@@ -440,7 +486,9 @@ export class Runs extends EventEmitter {
       if (turn.status === 'cancelled' && !turn.text) turn.text = 'Stopped.';
       try {
         turn.images = this.store.collectOutbox(sessionId, turn.id);
-        turn.modelFiles = this.store.collectOutbox(sessionId, turn.id, (name) => /\.stl$/i.test(name));
+        turn.modelFiles = this.store.collectOutbox(sessionId, turn.id, (name) => /\.(stl|glb)$/i.test(name));
+        const videoFiles = this.store.collectOutbox(sessionId, turn.id, (name) => VIDEO_PATTERN.test(name));
+        if (videoFiles.length) turn.videoFiles = videoFiles;
       } catch (error) {
         turn.log.push({ type: 'error', message: 'Some reply files could not be collected.', ts: Date.now() });
         console.error(`Could not collect files for Sketchpad session ${sessionId}:`, error);
@@ -491,17 +539,19 @@ export class Runs extends EventEmitter {
   }
 
   /** Add a message to send when the agent is next free. Starts it now if the agent is already free. */
-  enqueue(sessionId, { text = '', attachments = [], model = '', effort = '', goal = false }) {
+  enqueue(sessionId, { text = '', imageBuffer = null, attachments = [], model = '', effort = '', goal = false, viaMain = false, viaLead = false }) {
     const session = this.load(sessionId);
     if (!session) throw new HttpError(404, 'No such session');
-    if (!text.trim() && !attachments.length) throw new HttpError(400, 'Queue an instruction, a file, or both');
+    if (!text.trim() && !imageBuffer && !attachments.length) throw new HttpError(400, 'Queue an instruction, a file, or both');
     if (goal && !text.trim()) throw new HttpError(400, 'Describe the goal');
     if (!this.isRunning(sessionId) && !session.queue?.length) {
-      this.submit(sessionId, { text, attachments, model, effort, goal });
+      this.submit(sessionId, { text, imageBuffer, attachments, model, effort, goal, viaMain, viaLead });
       return { started: true };
     }
-    const files = attachments.map(({ name, buffer }) => ({ name, file: this.store.saveUpload(sessionId, buffer, name) }));
-    session.queue = [...(session.queue ?? []), { id: newId(), text, files, model, effort, ...(goal && { goal: true }), createdAt: Date.now() }];
+    const files = attachments.map((item) => ({ name: item.name, file: this.store.saveUpload(sessionId, item) }));
+    const image = imageBuffer ? this.store.saveImage(sessionId, imageBuffer, '.png', 'sketch') : null;
+    session.queue = [...(session.queue ?? []), { id: newId(), text, files, model, effort, ...(image && { image }), ...(goal && { goal: true }),
+      ...(viaMain && { viaMain: true }), ...(viaLead && { viaLead: true }), createdAt: Date.now() }];
     this.save(session, { touch: false });
     // Idle with messages held back (an earlier run failed): send in order, oldest first.
     if (!this.isRunning(sessionId)) {
@@ -528,7 +578,8 @@ export class Runs extends EventEmitter {
     session.queue = rest;
     this.store.saveSession(session, { touch: false });
     try {
-      this.submit(sessionId, { text: next.text, savedFiles: next.files, model: next.model, effort: next.effort, goal: Boolean(next.goal) });
+      this.submit(sessionId, { text: next.text, savedImage: next.image, savedFiles: next.files, model: next.model, effort: next.effort, goal: Boolean(next.goal),
+        viaMain: Boolean(next.viaMain), viaLead: Boolean(next.viaLead) });
     } catch (error) {
       console.error(`Could not start queued message for Sketchpad session ${sessionId}:`, error);
       session.queue = [next, ...rest];

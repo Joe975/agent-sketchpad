@@ -1,13 +1,17 @@
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
+import { HELPER_SERVER } from '../helper-tools.js';
 import { killTree } from './proc.js';
 import { summarizeTool } from './summarize.js';
 import { resolveCommand } from './resolve-command.js';
 
 const CANCELLED = { outcome: 'cancelled' };
 const CLOSE_TIMEOUT_MS = 2000;
+const READ_KINDS = new Set(['read', 'search']);
+const MAX_READ_ONLY_REFUSALS = 4;
+const REFUSED = 'That request was refused because this session is read-only. Carry on without it, using what you can read, and finish your reply in the form you were asked for.';
 
-export function startAntigravityAcp({ command, prompt, systemContext, cwd, addDirs = [], resumeId, mode, model, effort, onEvent, requestApproval }) {
+export function startAntigravityAcp({ command, prompt, systemContext, cwd, addDirs = [], resumeId, mode, model, effort, readOnly = false, helpers = null, onEvent, requestApproval }) {
   const run = resolveCommand(command);
   const child = spawn(run.file, [...run.args, 'acp'], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map();
@@ -22,6 +26,7 @@ export function startAntigravityAcp({ command, prompt, systemContext, cwd, addDi
   let prompting = false;
   let reply = '';
   let deniedTool = false;
+  let replyAtDenial = '';
 
   function disconnect(error) {
     disconnected ??= error;
@@ -77,10 +82,14 @@ export function startAntigravityAcp({ command, prompt, systemContext, cwd, addDi
     const input = tool.rawInput ?? tool.args;
     const detail = [tool.title, input == null ? '' : JSON.stringify(input, null, 2)].filter(Boolean).join('\n\n');
     if (!detail) return CANCELLED;
-    const { allow: approved } = await requestApproval({ toolName: tool.name || tool.kind || 'tool', input, detail });
+    // Plan mode also asks before reading outside the project or in .git. Looking is what a read-only run is for.
+    // The helper tools are Sketchpad's own, and the server checks each call.
+    const own = helpers && tool.name === 'call_mcp_tool' && input?.ServerName === HELPER_SERVER;
+    const { allow: approved } = own || (readOnly && READ_KINDS.has(tool.kind)) ? { allow: true } : await requestApproval({ toolName: tool.name || tool.kind || 'tool', input, detail });
     if (cancelled || stopped || disconnected) return CANCELLED;
     if (!approved) {
       deniedTool = true;
+      replyAtDenial = reply;
       onEvent({ type: 'denied', name: tool.name || tool.kind || 'tool', detail: tool.title || 'Permission denied' });
     }
     const selected = approved ? allow : deny;
@@ -129,7 +138,10 @@ export function startAntigravityAcp({ command, prompt, systemContext, cwd, addDi
       if (init.protocolVersion !== 1) throw new Error('This version of Antigravity uses an unsupported ACP protocol.');
       const capabilities = init.agentCapabilities;
       const sessionCapabilities = capabilities?.sessionCapabilities;
-      const params = { cwd, mcpServers: [] };
+      const params = { cwd, mcpServers: helpers ? [{
+        name: HELPER_SERVER, command: process.execPath, args: [helpers.mcpScript],
+        env: [{ name: 'SKETCHPAD_CHATS_URL', value: helpers.url }, { name: 'SKETCHPAD_CHATS_SECRET', value: helpers.secret }],
+      }] : [] };
       if (sessionCapabilities?.additionalDirectories) params.additionalDirectories = addDirs;
       if (resumeId) params.sessionId = resumeId;
       if (systemContext) {
@@ -145,6 +157,7 @@ export function startAntigravityAcp({ command, prompt, systemContext, cwd, addDi
       // ACP sessions start in 'default', which asks before every command and edit.
       // Older versions without the mode keep their own default.
       const offersMode = session.modes?.availableModes?.some(({ id }) => id === mode);
+      if (readOnly && !offersMode) throw new Error('This version of Antigravity has no plan mode, so it cannot plan a scheduled task.');
       if (mode && offersMode && mode !== session.modes.currentModeId) {
         await request('session/set_mode', { sessionId, modeId: mode });
       }
@@ -157,7 +170,13 @@ export function startAntigravityAcp({ command, prompt, systemContext, cwd, addDi
         await request('session/set_config_option', { sessionId, configId: option.id, value: effort });
       }
       prompting = true;
-      const { stopReason } = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] }, 0);
+      const say = (text) => request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, 0);
+      let { stopReason } = await say(prompt);
+      // A refusal ends the turn with no reply, and a read-only run has nobody to nudge it on.
+      for (let refusals = 1; readOnly && !cancelled && deniedTool && reply === replyAtDenial && refusals <= MAX_READ_ONLY_REFUSALS; refusals++) {
+        deniedTool = false;
+        ({ stopReason } = await say(REFUSED));
+      }
       prompting = false;
       if (cancelled) return { code: 0, cancelled };
       if (!reply.trim() && deniedTool) {

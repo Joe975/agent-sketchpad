@@ -4,7 +4,7 @@
 // and holds the request open until the user taps Allow or Deny.
 //
 // Env: SKETCHPAD_APPROVAL_URL, SKETCHPAD_APPROVAL_SECRET
-import readline from 'node:readline';
+import { serveMcp } from './mcp-stdio.js';
 
 const URL_ = process.env.SKETCHPAD_APPROVAL_URL;
 const SECRET = process.env.SKETCHPAD_APPROVAL_SECRET;
@@ -23,10 +23,6 @@ const TOOL = {
   },
 };
 
-function send(msg) {
-  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
-}
-
 async function decide({ tool_name, input }, { url = URL_, secret = SECRET } = {}) {
   try {
     const res = await fetch(url, {
@@ -41,42 +37,8 @@ async function decide({ tool_name, input }, { url = URL_, secret = SECRET } = {}
   }
 }
 
-async function handle(msg) {
-  const { id, method, params } = msg;
-  if (id === undefined) return; // notification
-  switch (method) {
-    case 'initialize':
-      return send({
-        id,
-        result: {
-          protocolVersion: params?.protocolVersion ?? '2025-06-18',
-          capabilities: { tools: {} },
-          serverInfo: { name: 'sketchpad-approval', version: '0.1.0' },
-        },
-      });
-    case 'ping':
-      return send({ id, result: {} });
-    case 'tools/list':
-      return send({ id, result: { tools: [TOOL] } });
-    case 'tools/call': {
-      if (params?.name !== TOOL.name) return send({ id, error: { code: -32602, message: `unknown tool ${params?.name}` } });
-      const decision = await decide(params.arguments ?? {});
-      return send({ id, result: { content: [{ type: 'text', text: JSON.stringify(decision) }] } });
-    }
-    default:
-      return send({ id, error: { code: -32601, message: `method not found: ${method}` } });
-  }
-}
-
-readline.createInterface({ input: process.stdin }).on('line', (line) => {
-  if (!line.trim()) return;
-  let msg;
-  try {
-    msg = JSON.parse(line);
-  } catch {
-    return;
-  }
-  handle(msg).catch((err) => {
-    if (msg.id !== undefined) send({ id: msg.id, error: { code: -32603, message: err.message } });
-  });
+serveMcp({
+  name: 'sketchpad-approval',
+  tools: [TOOL],
+  call: async (_name, args) => ({ text: JSON.stringify(await decide(args)) }),
 });

@@ -31,7 +31,8 @@ export function isLocalBrowser(req) {
   }
 }
 
-function safeEqual(a, b) {
+/** Compare secrets in constant time. */
+export function safeEqual(a, b) {
   const ab = Buffer.from(String(a));
   const bb = Buffer.from(String(b));
   return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);

@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnJsonl } from './proc.js';
 import { summarizeTool } from './summarize.js';
+import { HELPER_SERVER } from '../helper-tools.js';
 import { CLAUDE_MODELS, buildCatalog } from './models.js';
 
 export const APPROVAL_TOOL = 'mcp__sketchpad__approve';
+// The main chat reads files and works through its own tools, so it cannot change anything itself.
+const MAIN_CHAT_ARGS = ['--tools', 'Read,Grep,Glob', '--allowedTools', 'mcp__chats', '--strict-mcp-config'];
 
 /** Map one stream-json line from `claude -p --output-format stream-json` to normalized events. */
 export function parseClaudeLine(obj) {
@@ -35,14 +38,22 @@ export function parseClaudeLine(obj) {
   return [];
 }
 
-export function buildClaudeArgs({ resumeId, permissionMode, model, effort, addDirs = [], mcpConfigPath, name, systemPromptFile }) {
+// Plan mode with nobody to ask: anything that would prompt is denied. The edit tools and the
+// tool that asks to leave plan mode are removed, so the reply itself carries the plan.
+const READ_ONLY_ARGS = ['--permission-mode', 'plan', '--permission-prompts', 'none',
+  '--disallowedTools', 'Edit,Write,NotebookEdit,ExitPlanMode,AskUserQuestion'];
+
+export function buildClaudeArgs({ resumeId, permissionMode, model, effort, addDirs = [], mcpConfigPath, name, systemPromptFile, mainChat = false, helpers = false, readOnly = false }) {
   const args = ['-p', '--output-format', 'stream-json', '--verbose'];
   if (name) args.push('--name', name); // shown in the `claude --resume` picker
-  if (permissionMode) args.push('--permission-mode', permissionMode);
+  if (readOnly) args.push(...READ_ONLY_ARGS);
+  else if (permissionMode) args.push('--permission-mode', permissionMode);
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
   for (const d of addDirs) args.push('--add-dir', d);
   if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath, '--permission-prompt-tool', APPROVAL_TOOL);
+  if (mainChat) args.push(...MAIN_CHAT_ARGS);
+  if (helpers) args.push('--allowedTools', `mcp__${HELPER_SERVER}`);
   // Claude reuses a resumed chat's first system prompt unless the snapshot is off.
   if (systemPromptFile) args.push('--append-system-prompt-file', systemPromptFile, '--system-prompt-snapshot', 'off');
   if (resumeId) args.push('--resume', resumeId);
@@ -53,8 +64,10 @@ export function createClaudeAdapter(cfg) {
   return {
     id: 'claude',
     imageMode: 'path',
+    mainChat: true,
+    canLead: () => true,
     catalog: async () => buildCatalog(cfg.models ?? CLAUDE_MODELS),
-    start({ prompt, systemContext, cwd, addDirs, resumeId, approval, runDir, model, effort, title, onEvent }) {
+    start({ prompt, systemContext, cwd, addDirs, resumeId, approval, mainChat, helpers, runDir, model, effort, title, readOnly, onEvent }) {
       let mcpConfigPath = null;
       if (approval) {
         mcpConfigPath = path.join(runDir, 'mcp.json');
@@ -67,6 +80,20 @@ export function createClaudeAdapter(cfg) {
             },
           },
         };
+        if (mainChat) {
+          config.mcpServers.chats = {
+            command: process.execPath,
+            args: [mainChat.mcpScript],
+            env: { SKETCHPAD_CHATS_URL: mainChat.url, SKETCHPAD_CHATS_SECRET: approval.secret },
+          };
+        }
+        if (helpers) {
+          config.mcpServers[HELPER_SERVER] = {
+            command: process.execPath,
+            args: [helpers.mcpScript],
+            env: { SKETCHPAD_CHATS_URL: helpers.url, SKETCHPAD_CHATS_SECRET: helpers.secret },
+          };
+        }
         fs.writeFileSync(mcpConfigPath, JSON.stringify(config));
       }
       let systemPromptFile = null;
@@ -75,7 +102,7 @@ export function createClaudeAdapter(cfg) {
         systemPromptFile = path.join(runDir, 'system-context.md');
         fs.writeFileSync(systemPromptFile, systemContext);
       }
-      const args = buildClaudeArgs({ resumeId, permissionMode: cfg.permissionMode, model: model || cfg.model, effort: effort || cfg.effort, addDirs, mcpConfigPath, name: title ? `Sketchpad: ${title}` : null, systemPromptFile });
+      const args = buildClaudeArgs({ resumeId, permissionMode: cfg.permissionMode, model: model || cfg.model, effort: effort || cfg.effort, addDirs, mcpConfigPath, name: title ? `Sketchpad: ${title}` : null, systemPromptFile, mainChat: Boolean(mainChat), helpers: Boolean(helpers), readOnly });
       return spawnJsonl({ command: cfg.command || 'claude', args, cwd, stdinText: prompt, parse: parseClaudeLine, onEvent });
     },
   };

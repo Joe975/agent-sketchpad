@@ -22,16 +22,21 @@ export const DEFAULTS = {
   agents: {
     // permissionMode null = use your Claude Code settings (defaultMode, autoMode rules), like any other session.
     claude: { enabled: true, label: 'Claude Code', command: 'claude', permissionMode: null, model: null },
-    codex: { enabled: true, label: 'Codex', command: 'codex', sandbox: 'workspace-write', model: null },
+    // writableDirs: folders Codex may write to besides the project, without asking.
+    codex: { enabled: true, label: 'Codex', command: 'codex', sandbox: 'workspace-write', writableDirs: [], model: null },
     // mode: ACP session mode (default | accept-edits | auto | plan); null keeps Antigravity's 'default', which asks for everything.
     antigravity: { enabled: false, label: 'Antigravity CLI', command: 'agy', mode: 'auto', model: null },
     echo: { enabled: false, label: 'Echo (test)', delayMs: 300 },
   },
+  // Where helper chats get their own copies (git worktrees) of a project. null: data/worktrees.
+  helperWorktreeDir: null,
   approvalTimeoutSec: 600,
   // Optional hardware monitor (see docs/INTEGRATIONS.md). null = built-in CPU and RAM sampler, no GPU.
   hardwareMonitorUrl: null,
   // Optional subscription usage readout (see docs/INTEGRATIONS.md). Off unless snapshot is set.
   subscriptionUsage: { snapshot: null, refreshCommand: null },
+  // The main chat above the projects. planTime: local HH:MM for the daily plan, or null for none, because each plan uses some of your quota. agent: null picks the first that supports it.
+  mainChat: { enabled: true, planTime: null, agent: null },
 };
 
 const OUTSIDE_SCRATCH = path.join(process.env.LOCALAPPDATA || os.homedir(), 'agent-sketchpad', 'scratch');

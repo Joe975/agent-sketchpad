@@ -32,7 +32,6 @@
   --touch: 48px;
   --radius: 10px;
   --radius-lg: 14px;
-  --panel-w: 380px;
   color-scheme: dark;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: var(--text);
@@ -87,7 +86,7 @@ code { background: var(--code-bg); padding: 1px 5px; border-radius: 5px; font-fa
 .error { color: var(--bad); }
 
 /* ---------- form controls ---------- */
-select, input[type=search], input[type=text], input[type=datetime-local], textarea {
+select, input[type=search], input[type=text], input[type=datetime-local], input[type=time], textarea {
   border: 1px solid var(--line-strong); border-radius: var(--radius);
   background-color: var(--surface-2); color: var(--text);
   transition: border-color 0.15s, box-shadow 0.15s;
@@ -164,7 +163,7 @@ input[type=range] { accent-color: var(--accent); }
 .dot.online { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
 .dot.offline { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
 
-.workspace { flex: 1; display: flex; min-height: 0; }
+.workspace { flex: 1; display: flex; min-height: 0; position: relative; }
 .sketch-space, .model-space { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .workspace > [hidden] { display: none; }
 
@@ -178,10 +177,33 @@ input[type=range] { accent-color: var(--accent); }
 .review-attachment input { width: 20px; height: 20px; }
 .turn-model-review { margin: 8px 0; padding: 8px 10px; background: var(--teal-soft); border: 1px solid color-mix(in srgb, var(--teal) 30%, transparent); border-radius: var(--radius); }
 .canvas { flex: 1; position: relative; min-width: 0; }
+/* Replies are a full-width bottom sheet over the canvas unless docked at a side. The minimum height grows as the
+   workspace shrinks, so with a keyboard open the sheet takes all of it. */
 .panel {
-  width: var(--panel-w); flex: none; border-left: 1px solid var(--line);
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
+  height: var(--sheet-h, 55%); max-height: 96%; min-height: min(100%, max(13rem, 50rem - 100%));
   background: var(--surface); display: flex; flex-direction: column; overflow: hidden;
+  border-top: 1px solid var(--line-strong); border-radius: 18px 18px 0 0;
+  box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.35);
 }
+.sheet-grip { display: flex; position: absolute; top: 0; left: 0; right: 0; z-index: 2; justify-content: center; align-items: center; height: 22px; touch-action: none; cursor: grab; }
+.sheet-grip span { width: 52px; height: 5px; border-radius: 3px; background: var(--text-faint); }
+/* Docked: a column beside the canvas. Its inner edge is the width handle. */
+.panel.dock-left, .panel.dock-right {
+  position: relative; flex: none; width: var(--sheet-w, 400px); min-width: 300px; max-width: calc(100% - 240px);
+  height: auto; min-height: 0; max-height: none; border-top: 0; border-radius: 0; box-shadow: none;
+}
+.panel.dock-left { order: -1; border-right: 1px solid var(--line-strong); padding-right: 20px; }
+.panel.dock-right { border-left: 1px solid var(--line-strong); padding-left: 20px; }
+.sheet-grip-side { display: flex; position: absolute; top: 0; bottom: 0; z-index: 3; width: 20px; justify-content: center; align-items: center; touch-action: none; cursor: ew-resize; }
+.dock-left .sheet-grip-side { right: 0; }
+.dock-right .sheet-grip-side { left: 0; }
+.sheet-grip-side span { width: 5px; height: 52px; border-radius: 3px; background: var(--text-faint); }
+.dock-hint { position: absolute; z-index: 6; pointer-events: none; background: var(--accent-soft); border: 2px solid var(--accent); }
+.dock-hint-left, .dock-hint-right { top: 0; bottom: 0; width: min(400px, 40%); }
+.dock-hint-left { left: 0; }
+.dock-hint-right { right: 0; }
+.dock-hint-bottom { left: 0; right: 0; bottom: 0; height: 45%; }
 
 /* Bigger Excalidraw controls for fingers and a fat capacitive stylus. */
 .excalidraw { --default-button-size: 2.75rem; --default-icon-size: 1.3rem; --lg-button-size: 3rem; --lg-icon-size: 1.4rem; }
@@ -235,8 +257,7 @@ input[type=range] { accent-color: var(--accent); }
   color: var(--color-disabled);
 }
 
-.sheet-grip { display: none; }
-/* Narrow or portrait: replies become a bottom sheet over the canvas. */
+/* Narrow or portrait: the header wraps onto two rows. */
 @media (max-width: 899px) {
   .topbar { flex-wrap: wrap; gap: 4px; padding: 6px 8px; }
   .topbar .view-switch { order: 2; flex: 1 1 auto; min-width: calc(100% - 48px); }
@@ -245,15 +266,6 @@ input[type=range] { accent-color: var(--accent); }
   .topbar .icon-btn { width: 40px; min-width: 40px; height: 42px; }
   .topbar select { flex: 1; min-width: 0; max-width: 120px; }
   .session-title { display: none; }
-  .panel {
-    position: absolute; left: 0; right: 0; bottom: 0; width: auto; height: var(--sheet-h, 55%);
-    min-height: min(100%, 13rem);
-    border-left: 0; border-top: 1px solid var(--line-strong); z-index: 5;
-    box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.35); border-radius: 18px 18px 0 0;
-  }
-  .workspace { position: relative; }
-  .sheet-grip { display: flex; position: absolute; top: 0; left: 0; right: 0; z-index: 2; justify-content: center; align-items: center; height: 22px; touch-action: none; cursor: ns-resize; }
-  .sheet-grip span { width: 52px; height: 5px; border-radius: 3px; background: var(--text-faint); }
 }
 @media (max-width: 560px) {
   .send-btn { min-width: 0; padding: 0 12px; }
@@ -261,6 +273,9 @@ input[type=range] { accent-color: var(--accent); }
 }
 @media (max-width: 450px) {
   .topbar .desktop-shot { display: none; }
+  /* Six views have to fit beside the theme button on a phone. */
+  .topbar .view-switch { gap: 0; }
+  .topbar .view-switch .btn { flex: 1 1 auto; min-width: 0; padding-inline: 3px; font-size: .78rem; letter-spacing: 0; }
 }
 
 /* ---------- thread ---------- */
@@ -413,10 +428,26 @@ input[type=range] { accent-color: var(--accent); }
 .attach-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .attach-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); font-size: 0.85rem; overflow-wrap: anywhere; }
 .attach-chip button { min-width: 32px; min-height: 32px; border: 0; background: transparent; color: var(--text-soft); cursor: pointer; }
+.attach-progress { flex: none; color: var(--text-soft); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.btn.photo-btn { padding: 0 12px; }
+/* Attach, camera, Model, Goal and Reply have to share one row on a phone. */
+.reply-form { column-gap: 5px; }
+.reply-form .btn, .reply-options summary.btn { padding-inline: 8px; font-size: .9rem; letter-spacing: 0; }
+.reply-form button[type=submit] { gap: 4px; padding-inline: 10px; }
+.reply-form button[type=submit] svg { width: 18px; }
+.photo-menu {
+  position: fixed; margin: 0; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-lg);
+  background: var(--raised); color: var(--text); box-shadow: var(--shadow);
+}
+.photo-menu[open] { display: grid; gap: 8px; }
+.photo-menu::backdrop { background: transparent; }
+.photo-menu .btn { min-height: 56px; min-width: 190px; justify-content: flex-start; }
 .user-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 .user-files a { padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 .md a { overflow-wrap: anywhere; text-decoration: underline; padding-block: 2px; }
-section > .attach-picker { padding: 8px 14px 0; border-top: 1px solid var(--line); }
+/* One scrolling row, so several photos can't push the reply buttons off a phone screen. */
+section > .attach-picker { flex: none; flex-wrap: nowrap; overflow-x: auto; padding: 8px 14px 0; border-top: 1px solid var(--line); }
+section > .attach-picker .attach-chip { flex: none; max-width: 85%; }
 .queue-list { margin: 0; padding: 8px 14px 0; list-style: none; border-top: 1px solid var(--line); display: grid; gap: 6px; }
 .queue-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-soft); overflow-wrap: anywhere; }
 .queue-list b { color: var(--teal); }
@@ -431,11 +462,10 @@ section > .attach-picker { padding: 8px 14px 0; border-top: 1px solid var(--line
 .log-text .md { line-height: 1.4; }
 .log-text:not(.full) .md { max-height: 4.2em; overflow: hidden; }
 .log-text .md p { margin: 0 0 0.4em; }
-.panel-context { flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 14px; border-bottom: 1px solid var(--line); color: var(--text-soft); font-size: 0.85rem; }
+.panel-context { flex: none; display: flex; align-items: center; gap: 10px; padding: 24px 14px 6px; border-bottom: 1px solid var(--line); color: var(--text-soft); font-size: 0.85rem; }
 .panel-context-meter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .chat-ref-button { margin-left: auto; white-space: nowrap; }
 .panel-context .context-bar { width: 96px; }
-@media (max-width: 899px) { .panel-context { padding-top: 24px; } }
 @media (max-height: 480px) {
   .panel-context { display: none; }
   /* Keyboard open: one row (message, Goal, Reply) keeps the thread readable. Attach and Model return when it closes. */

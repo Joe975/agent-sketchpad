@@ -2,26 +2,30 @@ export function projectPage(projectId) {
   return { view: 'projects', projectId: projectId === 'scratch' ? null : projectId, threadOpen: false };
 }
 
-export function readPage(search, config, fallbackProjectId, wide) {
+/** The main chat, which has no sketch: its replies are the whole page. */
+export const MAIN_PAGE = { view: 'main', threadOpen: true };
+
+export function readPage(search, config, fallbackProjectId) {
   const params = new URLSearchParams(search);
   const requestedView = params.get('view');
   const sessionId = params.get('session');
   const projectId = params.get('project') ?? (requestedView ? null : fallbackProjectId);
   const project = config.projects.find((p) => p.id === projectId && p.id !== 'scratch');
-  const view = requestedView === 'sketch' || requestedView === 'models' ? requestedView
+  if (config.mainChat && requestedView === 'main') return MAIN_PAGE;
+  const view = ['sketch', 'models', 'videos'].includes(requestedView) ? requestedView
     : config.projectControl && (requestedView === 'projects' || !sessionId) ? 'projects'
       : 'sketch';
 
   if (view === 'projects') return projectPage(project?.id);
 
   const replies = params.get('replies');
-  const threadOpen = replies === '1' || (replies !== '0' && (wide || (view === 'sketch' && Boolean(sessionId))));
+  const threadOpen = replies === '1' || (replies !== '0' && view === 'sketch' && Boolean(sessionId));
   return { view, sessionId, projectId: project?.id, threadOpen };
 }
 
 export function writePage(page, session, mode) {
   const url = new URL(window.location.href);
-  const showSession = page.view === 'sketch' || page.view === 'models';
+  const showSession = ['sketch', 'models', 'videos'].includes(page.view);
   const values = {
     view: page.view,
     project: showSession ? session.projectId : page.projectId,

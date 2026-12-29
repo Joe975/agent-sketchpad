@@ -28,7 +28,7 @@ Ask these together, in one message:
 2. **Agents.** Which installed CLIs should Sketchpad offer? Each CLI uses its own sign-in and subscription (Claude Pro or Max for Claude Code, a ChatGPT plan for Codex, a Google account for Antigravity). Sketchpad never handles API keys.
 3. **Project folders.** Which folders hold their git repos? Every git repo directly inside a listed folder becomes a project. Any other single folders to add?
 4. **Tablet.** Will they use plain HTTP with a PIN (quick), or certificate mode (needed for the Projects view, takes about ten minutes)?
-5. **Optional extras.** Do they want Sketchpad to start at logon? Do they have a subscription usage collector to show in the header (see `docs/INTEGRATIONS.md`)?
+5. **Optional extras.** Do they want Sketchpad to start at logon? With Claude Code on, do they want the main chat to write a plan every day, and at what time? It uses some quota each time and is off by default (`mainChat.planTime`). Do they have a subscription usage collector to show in the header (see `docs/INTEGRATIONS.md`)?
 
 Check that each chosen CLI is signed in to the subscription they expect:
 

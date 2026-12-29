@@ -7,20 +7,26 @@ import WorkspaceLeases from './WorkspaceLeases.jsx';
 import HardwareUsage from './HardwareUsage.jsx';
 import SubscriptionUsage from './SubscriptionUsage.jsx';
 import AgentOptions, { hasOptions, readChoices, rememberChoice, resolveChoice } from './AgentOptions.jsx';
-import SheetGrip, { readSheetHeight } from './SheetGrip.jsx';
+import SheetGrip, { readSheetLayout, saveSheetLayout, useSideRoom } from './SheetGrip.jsx';
 import { ContextMeter } from './ContextMeter.jsx';
 import QueueList from './QueueList.jsx';
+import PhotoButton from './PhotoButton.jsx';
 import { AttachButton, AttachChips, readAttachments, pasteFilesHandler } from './Attachments.jsx';
 import { SendSheet, HandoffSheet, PairScreen, ApprovalModal, SessionDrawer, ImageViewer } from './Dialogs.jsx';
-import { IconMenu, IconSend, IconImage, IconMonitor, IconChat, IconSun, IconMoon } from './icons.jsx';
+import { IconMenu, IconSend, IconMonitor, IconChat, IconSun, IconMoon } from './icons.jsx';
 import { applyTheme, readTheme } from './theme.js';
-import { projectPage, readPage, writePage } from './navigation.js';
+import { MAIN_PAGE, projectPage, readPage, writePage } from './navigation.js';
+import { MainOverview } from './MainChat.jsx';
+import { HelperStrip } from './Helpers.jsx';
 import { copyText } from './copy-text.js';
 import { chatRef } from '../../shared/chat-ref.js';
+import { openQuestions } from '../../shared/schedule.js';
 
 const LS_SESSION = 'sketchpad.session';
 const LS_DEFAULTS = 'sketchpad.defaults';
 const Models = lazy(() => import('./Models.jsx'));
+const Videos = lazy(() => import('./Videos.jsx'));
+const REVIEW_VIEWS = new Set(['models', 'videos']);
 const Projects = lazy(() => import('./Projects.jsx'));
 
 function readDefaults() {
@@ -36,9 +42,12 @@ export default function App() {
   const [config, setConfig] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [session, setSession] = useState(null);
+  const [mainStatus, setMainStatus] = useState(null);
+  const chats = useMemo(() => sessions.filter((s) => !s.main), [sessions]);
   const [approvals, setApprovals] = useState([]);
+  const [schedules, setSchedules] = useState(null); // stays null on a server without scheduled tasks
   const [canvasEmpty, setCanvasEmpty] = useState(true);
-  const [page, setPage] = useState(() => ({ view: 'sketch', threadOpen: window.innerWidth >= 900 }));
+  const [page, setPage] = useState(() => ({ view: 'sketch', threadOpen: false }));
   const { view, threadOpen } = page;
   const [unseen, setUnseen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -48,16 +57,28 @@ export default function App() {
   const [replyDraft, setReplyDraft] = useState(null);
   const [viewer, setViewer] = useState(null);
   const [toast, setToast] = useState(null);
+  const [uploadProgress, setUploadProgress] = useState(null);
   const [theme, setTheme] = useState(readTheme);
   const [modelsOpened, setModelsOpened] = useState(false);
+  const [videosOpened, setVideosOpened] = useState(false);
   const [reviewAttachment, setReviewAttachment] = useState(null);
   const [sketchModel, setSketchModel] = useState(null);
   const appRef = useRef(null);
   const panelRef = useRef(null);
-  const [sheetHeight] = useState(readSheetHeight);
+  const [sheetLayout, setSheetLayout] = useState(readSheetLayout);
+  const [dockHint, setDockHint] = useState(null);
+  const sideRoom = useSideRoom();
+  const dock = sideRoom ? sheetLayout.dock : 'bottom';
+  const beside = dock !== 'bottom'; // the chat sits next to the sketch instead of over it
+  const changeSheetLayout = (change) => {
+    const next = { ...sheetLayout, ...change };
+    setSheetLayout(next);
+    saveSheetLayout(next);
+  };
   const modelRef = useRef(null);
+  const videoRef = useRef(null);
+  const saveReviews = async () => { await modelRef.current?.save(); await videoRef.current?.save(); };
   const canvasRef = useRef(null);
-  const fileInput = useRef(null);
   const navigation = useRef(0);
   const sessionIdRef = useRef(null);
   sessionIdRef.current = session?.id ?? null;
@@ -65,8 +86,9 @@ export default function App() {
   sessionRef.current = session;
   const threadOpenRef = useRef(threadOpen);
   threadOpenRef.current = threadOpen;
-  const showSession = view === 'sketch' || view === 'models';
-  const hasReplyForm = Boolean(authed && threadOpen && showSession && session?.turns.length);
+  const showSession = view === 'sketch' || REVIEW_VIEWS.has(view);
+  const showMain = view === 'main';
+  const hasReplyForm = Boolean(authed && threadOpen && (showMain || (showSession && session?.turns.length)));
 
   useEffect(() => applyTheme(theme), [theme]);
   const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
@@ -112,29 +134,47 @@ export default function App() {
   }, []);
 
   const refreshSessions = useCallback(() => api('/api/sessions').then(setSessions), []);
+  const refreshSchedules = useCallback(() => api('/api/schedules').then((list) => setSchedules(Array.isArray(list) ? list : null), () => {}), []);
+  useEffect(() => { if (config?.projectControl) refreshSchedules(); }, [config, refreshSchedules]);
 
   const showPage = useCallback((next, s, mode = 'push') => {
     navigation.current += 1;
     writePage(next, s, mode);
     setPage(next);
     if (next.view === 'models') setModelsOpened(true);
+    if (next.view === 'videos') setVideosOpened(true);
     setDrawerOpen(false);
     setSendPreview(undefined);
     setHandoffTarget(null);
     setViewer(null);
   }, []);
 
+  const openMain = useCallback(async (mode) => {
+    const pending = ++navigation.current;
+    await saveReviews();
+    const main = await api('/api/main', { method: 'POST' });
+    if (pending !== navigation.current) return;
+    sessionIdRef.current = main.session.id;
+    setMainStatus(main.status);
+    setSession(main.session);
+    showPage(MAIN_PAGE, main.session, mode);
+  }, [showPage]);
+
   const openSession = useCallback(async (id, next, mode) => {
-    if (sessionRef.current?.id === id) {
+    if (sessionRef.current?.id === id && !sessionRef.current.main) {
       showPage(next, sessionRef.current, mode);
       return;
     }
     const pending = ++navigation.current;
     try {
-      await modelRef.current?.save();
+      await saveReviews();
       if (pending !== navigation.current) return;
       const s = await api(`/api/sessions/${encodeURIComponent(id)}`);
       if (pending !== navigation.current) return;
+      if (s.main) {
+        await openMain(mode);
+        return;
+      }
       localStorage.setItem(LS_SESSION, s.id);
       sessionIdRef.current = s.id;
       setSession(s);
@@ -143,7 +183,7 @@ export default function App() {
     } catch (error) {
       if (pending === navigation.current) throw error;
     }
-  }, [showPage]);
+  }, [openMain, showPage]);
 
   const createSession = useCallback(async (cfg) => {
     const d = readDefaults();
@@ -154,11 +194,15 @@ export default function App() {
     return s;
   }, [refreshSessions]);
 
-  const restorePage = useCallback(async (cfg, list) => {
-    const last = sessionIdRef.current ?? localStorage.getItem(LS_SESSION);
+  const restorePage = useCallback(async (cfg, all) => {
+    const list = all.filter((s) => !s.main);
+    const last = (sessionRef.current?.main ? null : sessionIdRef.current) ?? localStorage.getItem(LS_SESSION);
     const fallback = list.find((s) => s.id === last) ?? list[0];
-    const wide = window.innerWidth >= 900;
-    const { sessionId, ...next } = readPage(window.location.search, cfg, fallback?.projectId, wide);
+    const { sessionId, ...next } = readPage(window.location.search, cfg, fallback?.projectId);
+    if (next.view === 'main') {
+      await openMain('replace');
+      return;
+    }
     let destination = next;
     if (sessionId) {
       try {
@@ -167,13 +211,13 @@ export default function App() {
       } catch (error) {
         if (error.status !== 404) throw error;
         flash('That conversation is unavailable.');
-        destination = cfg.projectControl ? projectPage(next.projectId) : { view: 'sketch', threadOpen: wide };
+        destination = cfg.projectControl ? projectPage(next.projectId) : { view: 'sketch', threadOpen: false };
       }
     }
     const available = fallback?.id === sessionId ? list.find((s) => s.id !== sessionId) : fallback;
     const s = available ?? await createSession(cfg);
     await openSession(s.id, destination, 'replace');
-  }, [createSession, flash, openSession]);
+  }, [createSession, flash, openMain, openSession]);
 
   // Initial load once paired.
   useEffect(() => {
@@ -218,7 +262,7 @@ export default function App() {
           const now = s.turns.at(-1);
           if (was?.status === 'running' && now?.id === was.id && now.status !== 'running') {
             navigator.vibrate?.(120); // reply arrived
-            if (!threadOpenRef.current) setUnseen(true);
+            if (!threadOpenRef.current && !s.main) setUnseen(true);
           }
           setSession((current) => current?.id === s.id ? s : current);
         }
@@ -241,6 +285,8 @@ export default function App() {
           });
           return { ...s, turns };
         });
+      } else if (msg.type === 'schedules') {
+        setSchedules(msg.schedules);
       } else if (msg.type === 'session.deleted') {
         setSessions((list) => list.filter((x) => x.id !== msg.sessionId));
       }
@@ -251,18 +297,25 @@ export default function App() {
   // After a reconnect, catch up on anything missed.
   const onOpen = useCallback(() => {
     refreshSessions().catch(() => {});
+    if (config?.projectControl) refreshSchedules();
     const current = sessionRef.current;
     if (current) {
       api(`/api/sessions/${current.id}`).then((s) => setSession((active) => active === current ? s : active), () => {});
     }
-  }, [refreshSessions]);
+  }, [config, refreshSchedules, refreshSessions]);
 
   const liveStatus = useLive({ enabled: Boolean(authed), onMessage, onOpen });
 
-  const openUnseen = view === 'sketch' && threadOpen && sessions.find((x) => x.id === session?.id)?.unseen;
+  const openUnseen = (view === 'sketch' || showMain) && threadOpen && sessions.find((x) => x.id === session?.id)?.unseen;
   useEffect(() => {
     if (openUnseen) api(`/api/sessions/${session.id}/seen`, { method: 'POST' }).catch(() => {});
   }, [openUnseen, session?.id]);
+
+  // A finished turn may have changed the notes or used up today's plan.
+  const mainTurn = showMain ? `${session?.turns.at(-1)?.id}:${session?.turns.at(-1)?.status}` : null;
+  useEffect(() => {
+    if (mainTurn) api('/api/main', { method: 'POST' }).then((main) => setMainStatus(main.status), () => {});
+  }, [mainTurn]);
 
   useEffect(() => {
     if (threadOpen) setUnseen(false);
@@ -273,7 +326,7 @@ export default function App() {
 
   const patchSession = async (body) => {
     try {
-      await modelRef.current?.save();
+      await saveReviews();
       const s = await api(`/api/sessions/${session.id}`, { method: 'PATCH', body });
       if (sessionIdRef.current !== s.id) return;
       setSession(s);
@@ -291,6 +344,11 @@ export default function App() {
         const prepared = await modelRef.current?.prepare();
         if (!prepared) throw new Error('Choose a model before sending.');
         setReviewAttachment(prepared.model);
+        setSendPreview(prepared.preview);
+      } else if (view === 'videos') {
+        const prepared = await videoRef.current?.prepare();
+        if (!prepared) throw new Error('Choose a video before sending.');
+        setReviewAttachment(prepared.video);
         setSendPreview(prepared.preview);
       } else {
         setReviewAttachment(sketchModel);
@@ -315,10 +373,16 @@ export default function App() {
     try {
       await submitTurn({
         text, image: includeSketch && sendPreview ? sendPreview : undefined, model, effort, goal: goal || undefined,
-        attachments: files?.length ? await readAttachments(files) : undefined,
-        reviewModelId: includeModel ? reviewAttachment?.id : undefined,
-        reviewModelHash: includeModel ? reviewAttachment?.modelHash : undefined,
-        reviewRevision: includeModel ? reviewAttachment?.reviewRevision : undefined,
+        attachments: await readAttachments(files, setUploadProgress),
+        ...(!includeModel || !reviewAttachment ? {} : reviewAttachment.kind === 'video' ? {
+          reviewVideoId: reviewAttachment.id,
+          reviewVideoRevision: reviewAttachment.reviewRevision,
+          reviewVideoTime: reviewAttachment.currentTime,
+        } : {
+          reviewModelId: reviewAttachment.id,
+          reviewModelHash: reviewAttachment.modelHash,
+          reviewRevision: reviewAttachment.reviewRevision,
+        }),
       });
       rememberChoice(session.agent, { model, effort });
       if (startedAt === navigation.current) showPage({ ...page, threadOpen: true }, sessionRef.current, 'replace');
@@ -326,6 +390,7 @@ export default function App() {
       flash(err.message);
     } finally {
       setSending(false);
+      setUploadProgress(null);
     }
   };
 
@@ -333,7 +398,7 @@ export default function App() {
     setViewer(null);
     const replace = !canvasRef.current?.isEmpty() ? window.confirm('Replace the canvas with this image? Undo brings your sketch back.') : true;
     if (!replace) return false;
-    showPage({ view: 'sketch', threadOpen: threadOpen && window.innerWidth >= 900 }, session);
+    showPage({ view: 'sketch', threadOpen: threadOpen && beside }, session);
     setSketchModel(null);
     try {
       await canvasRef.current.placeImage(url, { replace: true });
@@ -343,10 +408,7 @@ export default function App() {
     }
   };
 
-  const importImage = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const importImage = async ([file]) => {
     showPage({ view: 'sketch', threadOpen }, session);
     setSketchModel(null);
     try {
@@ -387,7 +449,24 @@ export default function App() {
       }
       const saved = await patchSession({ ...(projectId ? { projectId } : {}), reviewModelId: id });
       if (!saved || startedAt !== navigation.current) return;
-      showPage({ view: 'models', threadOpen: threadOpen && window.innerWidth >= 900 }, saved);
+      showPage({ view: 'models', threadOpen: threadOpen && beside }, saved);
+    } catch (err) {
+      flash(err.message);
+    }
+  };
+
+  const openVideo = async ({ id, projectId, fileName }) => {
+    const startedAt = navigation.current;
+    try {
+      if (projectId && projectId !== session.projectId && !await patchSession({ projectId })) return;
+      if (fileName) {
+        const list = await api(`/api/sessions/${session.id}/videos`);
+        id = list.find((v) => v.description?.endsWith(fileName))?.id;
+        if (!id) { flash('That video is unavailable. Refresh the Videos list.'); return; }
+      }
+      const saved = await patchSession({ reviewVideoId: id });
+      if (!saved || startedAt !== navigation.current) return;
+      showPage({ view: 'videos', threadOpen: threadOpen && beside }, saved);
     } catch (err) {
       flash(err.message);
     }
@@ -415,7 +494,7 @@ export default function App() {
     if (!canReply || sending) return;
     setSending(true);
     try {
-      const body = { text: replyText.trim(), ...replyChoice, goal: replyGoal || undefined, attachments: replyFiles.length ? await readAttachments(replyFiles) : undefined };
+      const body = { text: replyText.trim(), ...replyChoice, goal: replyGoal || undefined, attachments: await readAttachments(replyFiles, setUploadProgress) };
       if (running || session.queue?.length) await api(`/api/sessions/${session.id}/queue`, { method: 'POST', body });
       else await submitTurn(body);
       setReplyDraft((draft) => draft === replyDraft ? null : draft);
@@ -423,6 +502,7 @@ export default function App() {
       flash(err.message);
     } finally {
       setSending(false);
+      setUploadProgress(null);
     }
   };
   const sessionContext = session.turns.findLast((turn) => turn.agent === session.agent && turn.projectId === session.projectId && turn.context)?.context;
@@ -440,8 +520,18 @@ export default function App() {
   };
   const removeQueued = (queueId) => api(`/api/sessions/${session.id}/queue/${queueId}`, { method: 'DELETE' }).catch((err) => flash(err.message));
   const approval = approvals[0];
+  const startSuggestion = async (turnId, id) => {
+    try {
+      await api(`/api/main/suggestions/${turnId}/${id}/start`, { method: 'POST' });
+    } catch (err) {
+      flash(err.message);
+    }
+  };
+  const mainUnread = !showMain && sessions.some((s) => s.main && s.unseen);
   const approvalSession = approval && sessions.find((s) => s.id === approval.sessionId);
   const showProjects = view === 'projects';
+  const questions = (schedules ?? []).reduce((sum, schedule) => sum + openQuestions(schedule), 0);
+  const planned = session.schedule?.role === 'plan' ? schedules?.find((s) => s.id === session.schedule.id && s.plan.sessionId === session.id) : null;
   const openRun = async (id) => {
     try {
       await openSession(id, { view: 'sketch', threadOpen: true });
@@ -451,12 +541,24 @@ export default function App() {
   };
   const changeView = (next) => {
     if (next === view) return;
-    if (next === 'projects') {
-      showPage(projectPage(session.projectId), session);
+    if (next === 'main') {
+      openMain().catch((err) => flash(err.message));
       return;
     }
-    const keepReplies = showSession ? threadOpen : session.turns.length > 0 || window.innerWidth >= 900;
-    showPage({ view: next, threadOpen: keepReplies && (next !== 'models' || window.innerWidth >= 900) }, session);
+    if (next === 'projects') {
+      showPage(projectPage(session.main ? null : session.projectId), session);
+      return;
+    }
+    if (session.main) {
+      // Back to the sketch they were in before the main chat.
+      const last = chats.find((s) => s.id === localStorage.getItem(LS_SESSION)) ?? chats[0];
+      (last ? Promise.resolve(last) : createSession(config))
+        .then((s) => openSession(s.id, { view: next, threadOpen: next === 'sketch' && Boolean(s.turnCount) }))
+        .catch((err) => flash(err.message));
+      return;
+    }
+    const keepReplies = showSession ? threadOpen : session.turns.length > 0;
+    showPage({ view: next, threadOpen: keepReplies && (beside || !REVIEW_VIEWS.has(next)) }, session);
   };
 
   return (
@@ -476,9 +578,12 @@ export default function App() {
           {theme === 'dark' ? <IconSun /> : <IconMoon />}
         </button>
         <div className="view-switch" role="group" aria-label="Workspace view">
-          {config.projectControl && <button className="btn small" aria-pressed={showProjects} onClick={() => changeView('projects')}>Projects</button>}
+          {config.mainChat && <button className={`btn small${mainUnread ? ' badge' : ''}`} aria-pressed={showMain} onClick={() => changeView('main')} title={mainUnread ? 'Main chat has a new reply' : 'Main chat'}>Main</button>}
+          {config.projectControl && <button className="btn small" aria-pressed={showProjects} onClick={() => changeView('projects')}
+            title={questions ? `${questions} open ${questions === 1 ? 'question' : 'questions'} about scheduled tasks` : undefined}>Projects{questions > 0 && <span className="view-count" aria-hidden="true">{questions}</span>}</button>}
           <button className="btn small" aria-pressed={view === 'sketch'} onClick={() => changeView('sketch')}>Sketch</button>
           <button className="btn small" aria-pressed={view === 'models'} onClick={() => changeView('models')}>Models</button>
+          <button className="btn small" aria-pressed={view === 'videos'} onClick={() => changeView('videos')}>Videos</button>
         </div>
         {showSession && <>
         <select value={session.projectId} onChange={(e) => patchSession({ projectId: e.target.value })} disabled={running} aria-label="Project">
@@ -498,9 +603,7 @@ export default function App() {
             </option>
           ))}
         </select>
-        <button className="icon-btn" onClick={() => fileInput.current.click()} aria-label="Import image" title="Import image">
-          <IconImage />
-        </button>
+        <PhotoButton className="icon-btn" label="Add a photo to the sketch" onPick={importImage} />
         <button className="icon-btn desktop-shot" onClick={desktopShot} aria-label="Screenshot the PC" title="Screenshot the PC">
           <IconMonitor />
         </button>
@@ -510,7 +613,6 @@ export default function App() {
         <button className="btn primary send-btn" onClick={openSend} disabled={running || sending}>
           <IconSend /> {running ? 'Working…' : 'Send'}
         </button>
-        <input ref={fileInput} type="file" accept="image/*" hidden onChange={importImage} />
         </>}
       </header>
 
@@ -518,12 +620,12 @@ export default function App() {
         {showProjects && (
           <Suspense fallback={<div className="loading">Loading projects…</div>}>
             <Projects projects={config.projects} agents={config.agents} agentLabels={agentLabels}
-              sessions={sessions} selected={page.projectId} onSelect={(id) => showPage(projectPage(id), session)} onOpenRun={openRun}
+              sessions={chats} schedules={schedules} selected={page.projectId} onSelect={(id) => showPage(projectPage(id), session)} onOpenRun={openRun}
               onStarted={() => refreshSessions().catch((error) => flash(error.message))} />
           </Suspense>
         )}
-        <div className="sketch-space" hidden={view !== 'sketch'}><Canvas key={session.id} ref={canvasRef} theme={theme} sessionId={session.id} onEmptyChange={setCanvasEmpty} /></div>
-        {modelsOpened && <div className="model-space" hidden={view !== 'models'}>
+        {!session.main && <div className="sketch-space" hidden={view !== 'sketch'}><Canvas key={session.id} ref={canvasRef} theme={theme} sessionId={session.id} onEmptyChange={setCanvasEmpty} /></div>}
+        {modelsOpened && !session.main && <div className="model-space" hidden={view !== 'models'}>
           <Suspense fallback={<div className="loading">Loading model tools…</div>}>
             <Models key={`${session.id}:${session.projectId}`} ref={modelRef} theme={theme} session={session} active={view === 'models'}
               examples={config.modelExamples ?? []} onSelect={(id) => openModel({ id })} onExample={openModel}
@@ -532,10 +634,24 @@ export default function App() {
               }} />
           </Suspense>
         </div>}
-        {threadOpen && showSession && (
-          <section className="panel" ref={panelRef} style={sheetHeight ? { '--sheet-h': `${sheetHeight}px` } : undefined}>
-            <SheetGrip panelRef={panelRef} />
-            {session.turns.length > 0 && (
+        {videosOpened && !session.main && <div className="model-space" hidden={view !== 'videos'}>
+          <Suspense fallback={<div className="loading">Loading video tools…</div>}>
+            <Videos key={`${session.id}:${session.projectId}`} ref={videoRef} session={session} active={view === 'videos'}
+              onSelect={(id) => openVideo({ id })}
+              onSketch={async (image, video) => {
+                if (await annotate(image)) setSketchModel(video);
+              }} />
+          </Suspense>
+        </div>}
+        {dockHint && <div className={`dock-hint dock-hint-${dockHint}`} aria-hidden="true" />}
+        {threadOpen && (showSession || showMain) && (
+          <section className={showMain ? 'panel panel-full' : `panel dock-${dock}`} ref={panelRef} style={{
+            '--sheet-h': sheetLayout.height ? `${sheetLayout.height}px` : undefined,
+            '--sheet-w': sheetLayout.width ? `${sheetLayout.width}px` : undefined,
+          }}>
+            {showMain ? <MainOverview chats={chats} status={mainStatus} running={running} projectsById={projectsById} onOpenChat={openRun} onError={flash} />
+              : <SheetGrip panelRef={panelRef} layout={sheetLayout} dock={dock} onChange={changeSheetLayout} onDockHint={setDockHint} />}
+            {!showMain && session.turns.length > 0 && (
               <div className="panel-context">
                 {sessionContext && <div className="panel-context-meter"><span>Context window</span><ContextMeter context={sessionContext} detail /></div>}
                 <button type="button" className="btn small chat-ref-button" title={`Copies "${chatRef(session)}". Paste it into another chat and that agent gets this chat's history.`}
@@ -546,21 +662,26 @@ export default function App() {
                   title={running ? 'Wait for the reply or tap Stop before handing off' : undefined}>Handoff</button>
               </div>
             )}
+            {!showMain && <HelperStrip key={session.id} session={session} sessions={chats} approvals={approvals} agentLabels={agentLabels} onOpenChat={openRun} onError={flash} />}
             <Thread
               session={session}
               agentLabels={agentLabels}
               onOpenImage={setViewer}
               onAnnotate={annotate}
               onReview={openModel}
+              onReviewVideo={openVideo}
+              schedule={planned}
+              onOpenChat={openRun}
+              onStart={startSuggestion}
               onCancel={() => api(`/api/sessions/${session.id}/cancel`, { method: 'POST' }).catch((e) => flash(e.message))}
             />
             {hasReplyForm && (
               <>
-              <AttachChips files={replyFiles} onChange={(files) => updateReply({ files })} disabled={sending} />
+              <AttachChips files={replyFiles} onChange={(files) => updateReply({ files })} disabled={sending} progress={uploadProgress} />
               <QueueList queue={session.queue} onRemove={removeQueued} />
               <form className="reply-form" onSubmit={sendReply}>
                 <textarea aria-label="Follow-up message" rows={2} maxLength={8000}
-                  placeholder={replyGoal ? 'Describe when the work is done…' : 'Write a follow-up…'}
+                  placeholder={replyGoal ? 'Describe when the work is done…' : showMain ? 'Ask about your chats, or say what to start…' : 'Write a follow-up…'}
                   readOnly={sending} value={replyText}
                   onChange={(event) => updateReply({ text: event.target.value })}
                   onPaste={pasteFilesHandler(replyFiles, (files) => updateReply({ files }), sending)} />
@@ -578,12 +699,12 @@ export default function App() {
                     </div>
                   </details>
                 )}
-                <button type="button" className="btn goal-toggle" aria-pressed={replyGoal} disabled={sending}
+                {!showMain && <button type="button" className="btn goal-toggle" aria-pressed={replyGoal} disabled={sending}
                   title="Send as a /goal: the agent keeps working until it is met" onClick={() => updateReply({ goal: !replyGoal })}>
                   Goal
-                </button>
+                </button>}
                 <button type="submit" className="btn primary" disabled={!canReply || sending}>
-                  <IconSend /> {replyGoal ? (running ? 'Queue goal' : 'Set goal') : running ? 'Queue' : 'Reply'}
+                  <IconSend /> {replyGoal ? (running ? 'Queue goal' : 'Set goal') : running ? 'Queue' : showMain ? 'Send' : 'Reply'}
                 </button>
               </form>
               </>
@@ -594,13 +715,14 @@ export default function App() {
 
       {sendPreview !== undefined && (
         <SendSheet
-          preview={view === 'models' ? sendPreview : canvasEmpty ? null : sendPreview}
+          preview={REVIEW_VIEWS.has(view) ? sendPreview : canvasEmpty ? null : sendPreview}
           reviewAttachment={reviewAttachment}
           agentLabel={agentLabels[session.agent] ?? session.agent}
           projectName={projectsById[session.projectId]?.name ?? session.projectId}
           models={agentModels}
           initialChoice={readChoices()[session.agent]}
           busy={sending}
+          uploadProgress={uploadProgress}
           onSend={send}
           onClose={() => setSendPreview(undefined)}
         />
@@ -611,7 +733,7 @@ export default function App() {
       )}
       {drawerOpen && (
         <SessionDrawer
-          sessions={sessions}
+          sessions={chats}
           currentId={session.id}
           projectsById={projectsById}
           onPick={(id) => openSession(id, page).catch((e) => flash(e.message))}
@@ -623,8 +745,8 @@ export default function App() {
           onDelete={async (s) => {
             if (!window.confirm(`Delete "${s.title}" and its history?`)) return;
             await api(`/api/sessions/${s.id}`, { method: 'DELETE' });
-            const rest = sessions.filter((x) => x.id !== s.id);
-            setSessions(rest);
+            const rest = chats.filter((x) => x.id !== s.id);
+            setSessions((list) => list.filter((x) => x.id !== s.id));
             const replacement = rest[0] ?? await createSession(config);
             await openSession(replacement.id, page, 'replace');
           }}

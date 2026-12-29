@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createServer } from '../../server/app.js';
 import { loadConfig } from '../../server/config.js';
 
-export async function tabletFixture(t, options = {}) {
+export async function tabletFixture(t, { devices, ...options } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sketchpad-tls-'));
   const file = (name) => path.join(temp, name);
   const clean = () => fs.rmSync(temp, { recursive: true, force: true });
@@ -25,6 +25,7 @@ export async function tabletFixture(t, options = {}) {
   for (const [name, extensions] of [
     ['server', 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth'],
     ['tablet', 'extendedKeyUsage=clientAuth'],
+    ['phone', 'extendedKeyUsage=clientAuth'],
     ['other', 'extendedKeyUsage=clientAuth'],
   ]) {
     fs.writeFileSync(file('extensions.conf'), `${extensions}\n`);
@@ -58,6 +59,9 @@ export async function tabletFixture(t, options = {}) {
     machineName: 'Test PC',
     tabletTls: { origin, cert: file('server.pem'), key: file('server.key'), clientCa: file('ca.pem'), tabletCert: file('tablet.pem') },
   } });
+  if (devices) config.tabletTls.devices = devices.map(name => ({
+    clientCa: file('ca.pem'), tabletCert: file(name + '.pem'),
+  }));
   const ctx = createServer({
     config, hardwareStatus: async () => ({ latest: null, history: [], available: false, fresh: false }),
     subscriptionUsage: async () => [], ...options,
@@ -69,7 +73,7 @@ export async function tabletFixture(t, options = {}) {
   t.after(async () => {
     ctx.server.closeAllConnections();
     await new Promise((resolve) => ctx.shutdown(resolve));
-    clean();
+    clean(); // last, so stopped runs can still save
   });
-  return { ...ctx, origin, file, project };
+  return { ...ctx, config, origin, file, project };
 }

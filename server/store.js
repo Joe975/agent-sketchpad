@@ -65,6 +65,10 @@ export function sessionSummary(s) {
     unseen: isUnseen(s),
     context: sessionContext(s),
     flagged: Boolean(s.flagged),
+    ...(s.checkIn && !s.checkIn.error && { checkInAt: s.checkIn.runAt }),
+    ...(s.continuation && !s.continuation.error && { continuesAt: s.continuation.runAt }),
+    ...(s.main && { main: true }),
+    ...(s.lead && { leadId: s.lead.id, leadHeard: s.lead.reported === last?.id }),
   };
 }
 
@@ -76,6 +80,8 @@ export function sessionSummary(s) {
  *   data/sessions/<id>/outbox/<turn>/ where an agent drops images for one reply
  */
 export class Store {
+  #summaries = new Map(); // session id -> { mtimeMs, size, summary }, so listing reads only changed files
+
   constructor(dataDir) {
     this.dataDir = dataDir;
     this.sessionsDir = path.join(dataDir, 'sessions');
@@ -100,11 +106,23 @@ export class Store {
     const out = [];
     for (const name of fs.readdirSync(this.sessionsDir)) {
       if (!isSafeId(name)) continue;
-      const s = readJson(path.join(this.sessionsDir, name, 'session.json'), null);
-      if (!s) continue;
-      out.push(sessionSummary(s));
+      const summary = this.#summary(name);
+      if (summary) out.push({ ...summary });
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  #summary(id) {
+    const file = path.join(this.sessionsDir, id, 'session.json');
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat) return null;
+    const known = this.#summaries.get(id);
+    if (known?.mtimeMs === stat.mtimeMs && known.size === stat.size) return known.summary;
+    const session = readJson(file, null);
+    if (!session) return null;
+    const summary = sessionSummary(session);
+    this.#summaries.set(id, { mtimeMs: stat.mtimeMs, size: stat.size, summary });
+    return summary;
   }
 
   createSession({ title, projectId, agent }) {
@@ -133,10 +151,12 @@ export class Store {
 
   saveSession(session, { touch = true } = {}) {
     if (touch) session.updatedAt = Date.now();
+    this.#summaries.delete(session.id);
     writeJsonAtomic(path.join(this.sessionDir(session.id), 'session.json'), session);
   }
 
   deleteSession(id) {
+    this.#summaries.delete(id);
     fs.rmSync(this.sessionDir(id), { recursive: true, force: true });
   }
 
@@ -148,11 +168,15 @@ export class Store {
     return name;
   }
 
-  /** Save an uploaded file under a generated name that keeps a sanitized extension. */
-  saveUpload(id, buffer, originalName = 'file') {
+  /** Save an attachment (a buffer, or a finished upload to move in) under a generated name that keeps a sanitized extension. */
+  saveUpload(id, { name: originalName = 'file', buffer, source }) {
     const ext = path.extname(String(originalName)).toLowerCase();
     const safeExt = /^\.[a-z0-9]{1,8}$/.test(ext) ? ext : '';
-    return this.saveImage(id, buffer, safeExt, 'upload');
+    if (!source) return this.saveImage(id, buffer, safeExt, 'upload');
+    const name = `upload-${newId()}${safeExt}`;
+    fs.mkdirSync(this.filesDir(id), { recursive: true });
+    fs.renameSync(source, path.join(this.filesDir(id), name));
+    return name;
   }
 
   filePath(id, name) {

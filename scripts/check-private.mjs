@@ -2,6 +2,8 @@
 // Generic rules live here. Your own names, hosts and paths go in a patterns file outside the repo:
 //   %USERPROFILE%/.config/sketchpad/private-patterns.txt  (or set SKETCHPAD_PRIVATE_PATTERNS)
 // One case-insensitive regular expression per line; lines starting with # are comments.
+// A line "allow-commit <full 40-character hash>" accepts the author and committer of that one published commit.
+// Files and commit messages are still checked, and so is every other commit.
 // Run: npm run check:private. Exit code 1 means something matched.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,9 +24,24 @@ export const GENERIC_RULES = [
   { name: 'Windows user folder', pattern: /[A-Za-z]:[\\/]+Users[\\/]+([^\\/\s"'`]+)/g, allow: (_m, user) => ALLOWED_USER_DIR.test(user) },
 ];
 
+const ALLOW_COMMIT = /^allow-commit\b/i;
+
+function settingLines(text) {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#'));
+}
+
 export function personalRules(text) {
-  return text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#'))
+  return settingLines(text).filter((line) => !ALLOW_COMMIT.test(line))
     .map((source) => ({ name: `personal pattern /${source}/`, pattern: new RegExp(source, 'gi') }));
+}
+
+/** Full hashes of the commits whose author and committer are accepted. */
+export function allowedCommits(text) {
+  return new Set(settingLines(text).filter((line) => ALLOW_COMMIT.test(line)).map((line) => {
+    const hash = /^allow-commit\s+([0-9a-f]{40})$/i.exec(line)?.[1];
+    if (!hash) throw new Error(`Use the full 40-character commit hash: ${line}`);
+    return hash.toLowerCase();
+  }));
 }
 
 /** Matches in one file's text: [{ line, rule, match }]. */
@@ -50,7 +67,7 @@ export function fileText(buffer) {
 }
 
 /** Problems found in a repository's files and history, as printable lines. */
-export function scanRepo(root, personal) {
+export function scanRepo(root, personal, allowed = new Set()) {
   const rules = [...GENERIC_RULES, ...personal];
   const files = new Set([...git(['ls-files', '-z'], root).split('\0'), ...git(['diff', '--cached', '--name-only', '-z'], root).split('\0')]);
   const problems = [];
@@ -62,9 +79,10 @@ export function scanRepo(root, personal) {
     const fileRules = text.includes(GENERIC_EXAMPLES_MARKER) ? personal : rules;
     for (const hit of scanText(text, fileRules)) problems.push(`${file}:${hit.line}: ${hit.rule}: ${hit.match}`);
   }
-  let authors = '';
-  try { authors = git(['log', '--all', '--format=%an <%ae>%n%cn <%ce>'], root); } catch { /* no commits yet */ }
-  for (const hit of scanText([...new Set(authors.split('\n'))].join('\n'), rules)) problems.push(`commit author: ${hit.rule}: ${hit.match}`);
+  let log = '';
+  try { log = git(['log', '--all', '--format=%H %an <%ae>%n%H %cn <%ce>'], root); } catch { /* no commits yet */ }
+  const authors = new Set(log.split('\n').filter((line) => !allowed.has(line.slice(0, 40))).map((line) => line.slice(41)));
+  for (const hit of scanText([...authors].join('\n'), rules)) problems.push(`commit author: ${hit.rule}: ${hit.match}`);
   let messages = '';
   try { messages = git(['log', '--all', '--format=%B'], root); } catch { /* no commits yet */ }
   for (const hit of scanText(messages, rules)) problems.push(`commit message: ${hit.rule}: ${hit.match}`);
@@ -75,9 +93,10 @@ function main() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const patternsFile = process.env.SKETCHPAD_PRIVATE_PATTERNS
     || path.join(os.homedir(), '.config', 'sketchpad', 'private-patterns.txt');
-  const personal = fs.existsSync(patternsFile) ? personalRules(fs.readFileSync(patternsFile, 'utf8')) : [];
+  const settings = fs.existsSync(patternsFile) ? fs.readFileSync(patternsFile, 'utf8') : '';
+  const personal = personalRules(settings);
   if (!personal.length) console.warn(`No personal patterns at ${patternsFile}; running generic checks only.`);
-  const { problems, fileCount } = scanRepo(root, personal);
+  const { problems, fileCount } = scanRepo(root, personal, allowedCommits(settings));
   if (problems.length) {
     console.error(`Possible personal data (${problems.length}):\n${problems.join('\n')}`);
     process.exit(1);
