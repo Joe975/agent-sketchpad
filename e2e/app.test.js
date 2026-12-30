@@ -246,7 +246,8 @@ test('subscription readout sits with hardware and expands for usage windows and 
     // Each header box holds its own readings and arrow, whatever the other boxes show.
     const spilling = () => page.locator('.usage-summary').evaluateAll((boxes) => boxes.filter((box) => {
       const { left, right } = box.getBoundingClientRect();
-      const parts = [...box.querySelectorAll('.usage-reading, .usage-chevron')].map((part) => part.getBoundingClientRect());
+      const parts = [...box.querySelectorAll('.usage-reading, .usage-chevron')].map((part) => part.getBoundingClientRect())
+        .filter((part) => part.width); // the arrow is hidden on a phone
       return parts.some((part, i) => part.left < left || part.right > right || (i && part.left < parts[i - 1].right));
     }).map((box) => box.textContent));
     assert.deepEqual(await spilling(), []);
