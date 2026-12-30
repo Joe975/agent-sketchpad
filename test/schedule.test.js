@@ -59,7 +59,7 @@ function setup(t) {
     t.after(() => schedules.stopTimers());
     return schedules;
   };
-  return { make, started, chats, cancelled, finish, fail, runs };
+  return { make, started, chats, cancelled, finish, fail, runs, file };
 }
 
 const once = { projectId: 'demo', agent: 'echo', text: 'Port the rig\nmore detail', when: { type: 'once', at: SIX_AM } };
@@ -80,6 +80,28 @@ test('times: validation, next run and wording', () => {
   assert.equal(nextRun({ type: 'recurring', time: '20:00', days: [1] }, NOW), local(2027, 0, 4, 20, 0), 'never the same moment twice');
   assert.match(describeWhen(weekdays), /^Weekdays at 6:00/);
   assert.match(describeWhen({ ...weekdays, days: [1, 4] }), /^Mon, Thu at 6:00/);
+});
+
+test('a locked file does not stop the server: the run goes ahead and the list is saved later', (t) => {
+  const { make, started, finish, runs, file } = setup(t);
+  const schedules = make();
+  schedules.create(daily);
+  finish('chat1', PLAN);
+  t.mock.timers.tick(SIX_AM - NOW);
+  finish('chat2');
+  const { load } = runs;
+  runs.load = () => { throw Object.assign(new Error('chat file locked'), { code: 'EPERM' }); };
+  t.mock.timers.tick(DAY);
+  assert.equal(started.length, 2, 'cannot tell yet whether the last run is done');
+  runs.load = load;
+
+  const rename = t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('list locked'), { code: 'EPERM' }); });
+  t.mock.timers.tick(MIN);
+  assert.equal(started.length, 3, 'the next run started');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))[0].runs.length, 1, 'not saved yet');
+  rename.mock.restore();
+  t.mock.timers.tick(1000);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))[0].runs.length, 2);
 });
 
 test('a plan block is read, and anything malformed is not', () => {

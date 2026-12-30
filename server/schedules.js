@@ -10,6 +10,7 @@ import { parseWhen, nextRun, parsePlan, planMarkdown, MAX_PLAN, MAX_ANSWER } fro
 
 // Look at the clock at least this often: a timer set before the PC slept can fire late.
 const MAX_WAIT_MS = 60_000;
+const SAVE_RETRY_MS = 1000;
 const START_RETRY_MS = 5 * 60_000;
 // The run never waits for the user, but it gives an explorer that is still working this long to finish.
 const EXPLORER_GRACE_MS = 15 * 60_000;
@@ -32,6 +33,7 @@ const newPlan = () => ({ status: 'exploring', text: '', questions: [], needs: []
 export class Schedules extends EventEmitter {
   #timers = new Map();
   #enabled = false;
+  #saveRetry = null;
 
   constructor({ runs, file, startChat }) {
     super();
@@ -285,7 +287,13 @@ export class Schedules extends EventEmitter {
     if (schedule.nextAt > now) return this.#arm(schedule);
     if (schedule.retryAt > now) return this.#arm(schedule, schedule.retryAt - now);
     delete schedule.retryAt;
-    if (this.#lastBusy(schedule)) return this.#arm(schedule, MAX_WAIT_MS);
+    try {
+      if (this.#lastBusy(schedule)) return this.#arm(schedule, MAX_WAIT_MS);
+    } catch (error) {
+      // This runs in a timer, so an unreadable chat file would otherwise stop the server.
+      console.error(`Could not check the last run of scheduled task ${schedule.id}; retrying:`, error);
+      return this.#arm(schedule, MAX_WAIT_MS);
+    }
     if (this.#planning(schedule) && now < schedule.nextAt + EXPLORER_GRACE_MS) return this.#arm(schedule, MAX_WAIT_MS);
     try {
       this.#launch(schedule, schedule.nextAt);
@@ -306,8 +314,16 @@ export class Schedules extends EventEmitter {
   #save() {
     const now = Date.now();
     this.items = this.items.filter((s) => !s.endedAt || now - s.endedAt < KEEP_ENDED_MS);
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    writeJsonAtomic(this.file, this.items);
+    clearTimeout(this.#saveRetry);
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      writeJsonAtomic(this.file, this.items);
+    } catch (error) {
+      // Memory holds the current list, so keep going and write it once the file is free.
+      console.error('Could not save the scheduled tasks; retrying:', error);
+      this.#saveRetry = setTimeout(() => this.#save(), SAVE_RETRY_MS);
+      this.#saveRetry.unref?.();
+    }
   }
 }
 

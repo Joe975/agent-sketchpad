@@ -70,6 +70,27 @@ test('the plan is due at its time each day, and a missed one is still due later 
   assert.equal(nextPlanAt(at(31, 11), '07:00', '2026-12-31'), new Date(2027, 0, 1, 7).getTime());
 });
 
+test('a chat file that cannot be read does not stop the server, and its result is reported later', async (t) => {
+  const { ctx, runs } = await setup(t, { mainChat: {} });
+  t.mock.method(console, 'error', () => {});
+  const chat = ctx.store.createSession({ title: 'Locked', projectId: 'scratch', agent: 'fake' });
+  ctx.runs.submit(chat.id, { text: 'Go' });
+  await runs[0].finish('Done');
+  ctx.mainChat.state.watching = [chat.id];
+  const load = ctx.runs.load.bind(ctx.runs);
+  const locked = t.mock.method(ctx.runs, 'load', (id) => {
+    if (id === chat.id) throw Object.assign(new Error('chat file locked'), { code: 'EPERM' });
+    return load(id);
+  });
+  clock(t, ctx, at(28, 12));
+  t.mock.timers.tick(MIN);
+  assert.equal(runs.length, 1);
+  assert.deepEqual(ctx.mainChat.state.watching, [chat.id], 'still watched');
+  locked.mock.restore();
+  t.mock.timers.tick(MIN);
+  assert.equal(runs.length, 2, 'the main chat is told');
+});
+
 test('the daily plan runs once a day in the same chat, with a fresh agent session', async (t) => {
   const { ctx, runs, main } = await setup(t);
   ctx.mainChat.stopTimers();

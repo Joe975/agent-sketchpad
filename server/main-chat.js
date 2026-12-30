@@ -177,10 +177,16 @@ export class MainChat {
     const finished = [];
     const waiting = [];
     for (const id of this.state.watching) {
-      const session = this.runs.load(id);
-      if (!session) continue;
-      if (!this.#finished(session)) waiting.push(id);
-      else if (session.turns.at(-1)?.status !== 'cancelled' && isUnseen(session)) finished.push(session);
+      try {
+        const session = this.runs.load(id);
+        if (!session) continue;
+        if (!this.#finished(session)) waiting.push(id);
+        else if (session.turns.at(-1)?.status !== 'cancelled' && isUnseen(session)) finished.push(session);
+      } catch (error) {
+        // This runs in a timer, so an unreadable chat file would otherwise stop the server.
+        console.error(`Could not check chat ${id} for the main chat; trying again shortly:`, error);
+        waiting.push(id);
+      }
     }
     if (waiting.length === this.state.watching.length) return;
     try {
