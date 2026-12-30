@@ -77,7 +77,10 @@
 }
 
 @media (max-width: 440px) {
-  .header-usage-widgets { display: grid; grid-template-columns: 72px 1fr 1.14fr; gap: 4px; }
+  .header-usage-widgets { gap: 4px; }
+  .usage-widget { flex: 1 1 0; }
+  .usage-widget[data-kind="leases"] { flex: 0 0 72px; }
+  .usage-widget[data-kind="subscription"] { flex-grow: 1.14; }
   .usage-summary { padding-inline: 4px; gap: 2px; justify-content: space-evenly; }
   .usage-summary .usage-chevron { display: none; }
   .usage-reading strong { font-size: 0.75rem; }
