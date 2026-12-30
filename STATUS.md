@@ -8,7 +8,7 @@
 - Replies is a full-width sheet that can be docked at a side on wide screens.
 - More than one enrolled device in certificate mode (`tabletTls.devices`), with `--phone` in the enrollment script.
 - Malformed cookies, malformed WebSocket frames and connections that break while being refused no longer stop the server. Before this, one request from an unpaired device could stop it in PIN mode.
-- 207 server and 26 browser tests pass on Windows. Real Claude Code and Codex runs also work.
+- 223 server and 31 browser tests pass on Windows. Short real Claude Code and Codex runs also work. Not tried on a real tablet.
 - Optional portable leases and Claim PC. See docs/LEASES.md for configuration, CLI, MCP and agent instructions. Tested on Windows with 117 server and 15 browser tests.
 
 - First public version, split from a private single-user build.
@@ -31,14 +31,15 @@
   - **Update** on the usage readout only shows with a `refreshCommand`; **Always allow** only in certificate mode, outside `scratch`.
   - The example model's `source` points at its generator; repos with the same name in two roots get distinct ids.
   - Dates use the browser's or system locale; `machineName: null` falls back to "This PC"; `check:private` scans binaries and commit messages.
-- Open-ended review (2026-12-23). Each fault was confirmed first; see the commit messages for detail.
+- Fixes from an open-ended review, merged 2026-12-31. Each fault was confirmed first; see the commit messages for detail.
   - One request with a malformed cookie, from a device that was never paired, stopped the server and its agents. So did a bad WebSocket frame or a brief file lock at the wrong moment.
   - Opening a chat while the PC restarted could erase its saved drawing.
   - Approvals show the whole request and wait the full ten minutes; the helper used to refuse after five.
   - An agent CLI that is a plain batch file starts from any folder, and a chat title can't run as a command.
   - Startup names bad config, a busy port, a missing web build, and folders or CLIs it can't find.
   - Unsent text survives a reload. The app recovers from a deleted chat or a restarting server.
-- `npm test` (129) and `npm run test:e2e` (19) pass.
+  - A locked chat file or task list no longer stops the server from a scheduled-task or main-chat timer.
+  - A device pairs only by PIN or certificate; `/pair?token=` is gone.
 
 ## Removed from the private build
 
@@ -47,6 +48,7 @@
 
 ## Next
 
+- [ ] The review also reworked how messages, timers and the main page are built, without changing what they do. That work predates the main chat, helpers and scheduled tasks, so it needs redoing on top of them.
 - [ ] Run `SETUP.md` on a clean Windows machine or VM with only one agent CLI installed.
 - [ ] Add a CI workflow that runs `npm test` and the generic `check:private` rules.
 - [ ] Cross-platform server (macOS, Linux): screenshots, process trees and the PowerShell helpers are Windows-only.
