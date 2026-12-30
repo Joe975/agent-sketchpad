@@ -7,7 +7,8 @@
 - Video review, GLB models with animation, a camera button, and attachments up to 2 GB.
 - Replies is a full-width sheet that can be docked at a side on wide screens.
 - More than one enrolled device in certificate mode (`tabletTls.devices`), with `--phone` in the enrollment script.
-- 203 server and 26 browser tests pass on Windows. Real Claude Code and Codex runs also work.
+- Malformed cookies, malformed WebSocket frames and connections that break while being refused no longer stop the server. Before this, one request from an unpaired device could stop it in PIN mode.
+- 207 server and 26 browser tests pass on Windows. Real Claude Code and Codex runs also work.
 - Optional portable leases and Claim PC. See docs/LEASES.md for configuration, CLI, MCP and agent instructions. Tested on Windows with 117 server and 15 browser tests.
 
 - First public version, split from a private single-user build.

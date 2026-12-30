@@ -57,6 +57,10 @@ test('requests authenticate by cookie or bearer token', () => {
   assert.deepEqual(parseCookies('a=1; b=x%20y'), { a: '1', b: 'x y' });
 });
 
+test('a malformed cookie from another app on this host is ignored', () => {
+  assert.deepEqual(parseCookies(`other=%E0%A4%A; ${COOKIE}=abc%20d`), { other: '%E0%A4%A', [COOKIE]: 'abc d' });
+});
+
 test('store keeps sessions, rejects path tricks, collects outbox images', () => {
   const store = new Store(tmp());
   const s = store.createSession({ projectId: 'scratch', agent: 'echo' });

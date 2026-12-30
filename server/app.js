@@ -604,6 +604,7 @@ export function createServer({
   // ---- websocket: live updates to every paired tablet ----
   const wss = new WebSocketServer({ noServer: true });
   server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy()); // Node leaves upgraded sockets without an error handler
     // Browsers send the cookie from any page on this host, so a page on another port must not open the socket.
     const allowed = tablet ? tablet.allows(req, true) : auth.checkRequest(req) && sameOriginSocket(req);
     if (req.url !== '/ws' || !allowed) {
@@ -611,6 +612,7 @@ export function createServer({
       return socket.destroy();
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on('error', () => ws.terminate()); // a malformed frame must not take the server down
       ws.send(JSON.stringify({ type: 'hello', approvals: approvals.pending() }));
     });
   });

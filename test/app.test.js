@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import WebSocket from 'ws';
@@ -553,6 +554,35 @@ test('a pasted chat reference gives the agent that chat\'s title and history pat
   assert.ok(calls[0].includes(historyPath));
   assert.ok(!calls[0].includes(`- ${s.id} (`), 'does not list the chat itself');
   assert.ok(!calls[0].includes('- zzzzzzzz-0000aaaa'), 'skips IDs with no saved chat');
+});
+
+test('a malformed cookie from an unpaired device is refused and the server stays up', async () => {
+  const ws = new WebSocket(base.replace('http', 'ws') + '/ws', { headers: { cookie: 'other=%E0%A4%A' } });
+  const status = await new Promise((resolve) => {
+    ws.once('unexpected-response', (_req, res) => resolve(res.statusCode));
+    ws.once('error', (error) => resolve(error.message));
+  });
+  assert.equal(status, 401);
+  assert.equal((await api('/api/health')).status, 200);
+});
+
+test('bad cookies and malformed websocket frames from a paired device do not stop the server', async (t) => {
+  const cookie = 'other=%E0%A4%A';
+  assert.equal((await fetch(base + '/api/sessions', { headers: { ...headers, cookie } })).status, 200);
+  const ws = new WebSocket(base.replace('http', 'ws') + '/ws', { headers: { authorization: headers.authorization, cookie } });
+  t.after(() => ws.terminate());
+  await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+  const closed = new Promise((resolve) => ws.once('close', resolve));
+  ws._socket.write(Buffer.from([0xff, 0xff, 0xff, 0xff])); // reserved bits set, unknown opcode
+  await closed;
+  assert.equal((await api('/api/health')).status, 200);
+});
+
+test('a connection that breaks while being refused does not stop the server', () => {
+  const socket = new PassThrough();
+  socket.write = () => { socket.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })); return false; };
+  ctx.server.emit('upgrade', { url: '/ws', headers: {}, socket }, socket, Buffer.alloc(0));
+  assert.equal(socket.destroyed, true);
 });
 
 test('queued messages wait for the running agent, then send in order; removal works', async () => {
